@@ -6,7 +6,7 @@ Utenti principali: gruppi di ricerca. Leggi `PRODUCT.md`, `docs/PRIMO-PROTOTIPO.
 ## Stack
 - Tauri 2 (Rust) + interfaccia web in TypeScript
 - CodeMirror 6 per l'editor, PDF.js per l'anteprima
-- Tectonic per compilare, git di sistema per il versionamento (scelte per il prototipo, rivedibili)
+- TeX Live o MiKTeX per compilare, Tectonic come riserva, git di sistema per il versionamento (scelte per il prototipo, rivedibili)
 
 ## Regole
 - La repository dell'utente resta un normale repository Git: nessun formato proprietario.

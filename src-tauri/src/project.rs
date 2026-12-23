@@ -20,6 +20,16 @@ pub enum Error {
     TooBig,
     Changed,
     ReadOnly,
+    NoMain,
+    NoEngine,
+    Stopped,
+    NoGit,
+    GitBusy,
+    GitOwner,
+    GitRefused,
+    GitLocked,
+    NoAuthor,
+    NoChanges,
     Io,
 }
 
@@ -41,7 +51,7 @@ pub struct Entry {
 }
 
 /// `root` must be canonical. Follows links, then refuses what is outside.
-fn resolve(root: &Path, path: &str) -> Result<PathBuf, Error> {
+pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, Error> {
     let full = root.join(path).canonicalize()?;
     if full.starts_with(root) { Ok(full) } else { Err(Error::Outside) }
 }

@@ -25,6 +25,7 @@
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "@fontsource/stix-two-text": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
-    "@tauri-apps/api": "^2.13.0"
+    "@tauri-apps/api": "^2.13.0",
+    "pdfjs-dist": "^6.5.438"
   }
 }

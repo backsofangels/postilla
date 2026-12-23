@@ -9,6 +9,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Autosave } from "./autosave";
 import { createState } from "./editor";
 import { explain, type Key, language, t } from "./i18n";
+import { Preview } from "./preview";
+import { Versions } from "./versions";
 
 interface Entry {
   name: string;
@@ -20,7 +22,12 @@ const $ = (id: string) => document.getElementById(id)!;
 
 const view = new EditorView({ parent: $("editor") });
 const openFolders = new Set<string>();
+const preview = new Preview((path, line) => openFile(path, line));
+/** Long enough not to compile in the middle of a word. */
+const COMPILE_DELAY = 1500;
 let current: Autosave | undefined;
+let compileTimer: ReturnType<typeof setTimeout> | undefined;
+let changedSinceCompile = false;
 let lastRequest = 0;
 
 const readFile = (path: string) => invoke<string>("read_file", { path });
@@ -58,7 +65,12 @@ function showFile(path: string, text: string) {
       showProblem(result.error, "first");
     } else {
       $("status").textContent = t(`status.${result}`);
-      if (result === "saved") hideProblem();
+      clearTimeout(compileTimer);
+      if (result === "saving") changedSinceCompile = true;
+      else {
+        hideProblem();
+        if (changedSinceCompile) compileTimer = setTimeout(compile, COMPILE_DELAY);
+      }
     }
   });
   const cursor = path === current?.path ? view.state.selection.main.head : 0;
@@ -72,6 +84,27 @@ function showFile(path: string, text: string) {
   markCurrent($("files"));
 }
 
+/** Compiles what is on disk, so it saves first. */
+async function compile() {
+  clearTimeout(compileTimer);
+  const file = current;
+  if (!file || !(await file.flush())) return;
+  // The flush above asks for a compilation too: this is the one.
+  clearTimeout(compileTimer);
+  changedSinceCompile = false;
+  await preview.compile(file.path);
+}
+
+function goToLine(number: number) {
+  const { doc } = view.state;
+  const line = doc.line(Math.max(1, Math.min(number, doc.lines)));
+  view.dispatch({
+    selection: { anchor: line.from, head: line.to },
+    effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+  });
+  view.focus();
+}
+
 function closeFile() {
   current = undefined;
   $("editor").hidden = true;
@@ -80,8 +113,9 @@ function closeFile() {
   markCurrent($("files"));
 }
 
-async function openFile(path: string) {
+async function openFile(path: string, line?: number) {
   const request = ++lastRequest;
+  if (line && path === current?.path) return goToLine(line);
   try {
     const text = await readFile(path);
     if (current && !(await current.flush())) return;
@@ -89,6 +123,10 @@ async function openFile(path: string) {
     if (request !== lastRequest || path === current?.path) return;
     showFile(path, text);
     view.focus();
+    if (line) goToLine(line);
+    // Text saved a moment ago still waits for its compilation.
+    if (changedSinceCompile) compile();
+    else preview.follow(path);
   } catch (error) {
     if (request === lastRequest) showProblem(error);
   }
@@ -153,7 +191,10 @@ async function refresh() {
   if (!file?.clean) return;
   const saved = file.saved;
   const text = await readFile(file.path).catch(() => saved);
-  if (file === current && file.clean && file.saved === saved && text !== saved) showFile(file.path, text);
+  if (file === current && file.clean && file.saved === saved && text !== saved) {
+    showFile(file.path, text);
+    compile();
+  }
 }
 
 async function openFolder() {
@@ -164,6 +205,9 @@ async function openFolder() {
       if (name === null) return;
       lastRequest++;
       openFolders.clear();
+      clearTimeout(compileTimer);
+      changedSinceCompile = false;
+      preview.reset();
       closeFile();
       hideProblem();
       $("project-name").textContent = name;
@@ -198,6 +242,7 @@ async function saveCopy() {
       await reloadOr(file.path, async () => showFile(copy, text));
       await refreshFiles();
       $("status").textContent = t("status.copySaved", { file: copy });
+      if (current) preview.compile(current.path);
     } catch (error) {
       showProblem(error, file.clean ? undefined : "copy-failed");
     }
@@ -220,6 +265,30 @@ async function discard() {
   });
 }
 
+/** Shows what is on disk after an attempt to go back to another version. */
+async function replaced() {
+  const file = current;
+  preview.resume();
+  await refreshFiles().catch(showProblem);
+  if (!file) return;
+  const text = await readFile(file.path).catch(() => undefined);
+  if (text === undefined) closeFile();
+  else if (text !== file.saved) showFile(file.path, text);
+  if (current) compile();
+}
+
+new Versions({
+  name: () => $("project-name").textContent!,
+  flush: async () => !current || current.flush(),
+  blocking,
+  pause: () => {
+    clearTimeout(compileTimer);
+    return preview.pause();
+  },
+  replaced,
+  say: (text) => ($("status").textContent = text),
+});
+
 document.documentElement.lang = language;
 for (const element of document.querySelectorAll<HTMLElement>("[data-t]")) {
   element.textContent = t(element.dataset.t as Key);
@@ -227,19 +296,28 @@ for (const element of document.querySelectorAll<HTMLElement>("[data-t]")) {
 for (const element of document.querySelectorAll<HTMLElement>("[data-t-label]")) {
   element.ariaLabel = t(element.dataset.tLabel as Key);
 }
+for (const element of document.querySelectorAll<HTMLInputElement>("[data-t-placeholder]")) {
+  element.placeholder = t(element.dataset.tPlaceholder as Key);
+}
 for (const button of document.querySelectorAll<HTMLElement>("[data-open-folder]")) {
   button.onclick = openFolder;
 }
 $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
+$("pdf-compile").onclick = compile;
 
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  if (event.key.toLowerCase() === "s") {
     event.preventDefault();
     current?.flush();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    event.stopPropagation();
+    compile();
   }
-});
+}, true); // Before the editor, where Ctrl+Enter adds a line.
 // Reloading the page (F5) would drop the text typed in the last second.
 window.addEventListener("beforeunload", (event) => {
   if (!current || current.clean) return;
