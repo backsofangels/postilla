@@ -22,7 +22,7 @@ Cronologia, sincronizzazione e conflitti presentati in parole di tutti i giorni,
 Compilazione locale. I collaboratori condividono un repository.
 
 ## Capabilities and Constraints
-Completamente open source. Compila con TeX Live o MiKTeX se installati, altrimenti con Tectonic. Da decidere: licenza (proposta GPL-3.0), provider Git della prima versione (proposto GitHub).
+Completamente open source, con licenza Apache 2.0. Compila con TeX Live o MiKTeX se installati, altrimenti con Tectonic. Da decidere: provider Git della prima versione (proposto GitHub).
 
 ## Brand Commitments
 Nome: Postilla.
