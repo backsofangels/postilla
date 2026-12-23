@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Postilla, editor con postille</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=STIX+Two+Text:wght@400;600&display=swap">
+<style>body{margin:0}a{color:#2747d6;text-decoration:none}a:hover{color:#1b329c}button{font:inherit;cursor:pointer}:focus-visible{outline:2px solid #2747d6;outline-offset:2px}</style>
+</helmet>
+<div style="height: 800px; display: flex; flex-direction: column; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: #1b2030; background: #e6e9f2">
+  <header style="display: flex; align-items: center; gap: 16px; height: 64px; flex: none; padding: 0 24px; background: #18214d; color: #ffffff">
+    <a href="Start.dc.html" style="color: #ffffff; font-family: 'STIX Two Text', serif; font-size: 26px; font-weight: 600">Postilla*</a>
+    <span style="font-weight: 600">Articolo sensori 2027</span>
+    <span style="flex: 1; color: #c5cbe6">Principale, salvato</span>
+    <button onClick="{{ togglePdf }}" style="height: 32px; padding: 0 12px; border: 1px solid #6b7490; border-radius: 6px; background: transparent; color: inherit; font-weight: 500">{{ pdfLabel }}</button>
+    <a href="Cronologia.dc.html" style="color: #ffffff; font-weight: 500">Cronologia</a>
+    <a href="Conflitto.dc.html" style="padding: 8px 16px; border-radius: 6px; background: #ffffff; color: #18214d; font-weight: 600">Sincronizza</a>
+  </header>
+  <main style="flex: 1; min-height: 0; display: flex">
+    <div style="flex: 1; min-width: 0; overflow: auto">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 340px">
+<div style="background: #fff; padding: 12px 40px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.8"><div style="font-family: 'STIX Two Text', serif; font-size: 28px; font-weight: 600; padding-top: 16px">Introduzione</div><div style="color: #2747d6">\section<span style="color: #1b2030">{Introduzione}</span></div></div>
+<div style="padding: 12px 20px; display: flex; flex-direction: column; gap: 8px"></div>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 340px">
+<div style="background: #fff; padding: 12px 40px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.8">Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale. <span style="background: {{ hi }}">{{ sentence }}</span></div>
+<div style="padding: 12px 20px; display: flex; flex-direction: column; gap: 8px"><sc-if value="{{ pending }}" hint-placeholder-val="{{ true }}"><div style="border: 1px solid #c2571f; background: #fdf0e8; border-radius: 4px 14px 4px 4px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45"><div><strong style="color: #9a3412">Marco</strong> ha riscritto, 12 minuti fa</div><del style="color: #5c4a44; font-family: 'STIX Two Text', serif; font-size: 15px">La durata della batteria dipende da vari fattori.</del><div style="display: flex; gap: 8px"><button onClick="{{ accept }}" style="height: 32px; padding: 0 12px; border: 1px solid #6b7490; border-radius: 6px; background: transparent; color: inherit; font-weight: 500; background: #9a3412; border-color: #9a3412; color: #fff">Va bene</button><button onClick="{{ revert }}" style="height: 32px; padding: 0 12px; border: 1px solid #6b7490; border-radius: 6px; background: transparent; color: inherit; font-weight: 500">Rimetti com'era</button></div></div></sc-if>
+<sc-if value="{{ decided }}" hint-placeholder-val="{{ false }}"><div role="status" style="color: #565e73">{{ decision }} <button onClick="{{ reopen }}" style="height: 32px; padding: 0 12px; border: 1px solid #6b7490; border-radius: 6px; background: transparent; color: inherit; font-weight: 500">Annulla</button></div></sc-if></div>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 340px">
+<div style="background: #fff; padding: 12px 40px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.8"><sc-if value="{{ long }}" hint-placeholder-val="{{ true }}">In questo lavoro proponiamo una strategia di campionamento adattivo che riduce le trasmissioni senza perdere gli eventi rilevanti <span style="color: #2747d6">\cite</span>{rossi2025}.</sc-if><sc-if value="{{ short }}" hint-placeholder-val="{{ false }}"><span style="background: #dfe5f8">Proponiamo un campionamento adattivo che riduce le trasmissioni.</span></sc-if></div>
+<div style="padding: 12px 20px; display: flex; flex-direction: column; gap: 8px"><div style="border: 1px solid #2747d6; background: #edf0fc; border-radius: 4px 14px 4px 4px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45"><div><strong style="color: #2747d6">Variante "Versione corta"</strong></div><span style="font-family: 'STIX Two Text', serif; font-size: 15px">Proponiamo un campionamento adattivo che riduce le trasmissioni.</span><button onClick="{{ toggleShort }}" style="height: 32px; padding: 0 12px; border: 1px solid #6b7490; border-radius: 6px; background: transparent; color: inherit; font-weight: 500; align-self: flex-start">{{ shortLabel }}</button><sc-if value="{{ short }}" hint-placeholder-val="{{ false }}"><span role="status">Confronta: la frase qui sopra è quella della variante. Il principale non cambia.</span></sc-if></div></div>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 340px">
+<div style="background: #fff; padding: 12px 40px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.8"><span style="color: #2747d6">\begin</span>{equation}<br>&emsp;E = N \cdot (E_s + p\,E_t)<br><span style="color: #2747d6">\end</span>{equation}<br>dove <span style="color: #0f6b54">$p$</span> è la frazione di campioni trasmessi.</div>
+<div style="padding: 12px 20px; display: flex; flex-direction: column; gap: 8px"><div style="border: 1px solid #0f6b54; background: #e7f4ef; border-radius: 4px 14px 4px 4px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45"><div><strong style="color: #0f6b54">Giulia</strong> chiede</div><span>E<sub>s</sub> ed E<sub>t</sub> vanno definiti qui sotto?</span><sc-for list="{{ replies }}" as="r" hint-placeholder-count="0"><div><strong>Tu:</strong> {{ r.text }}</div></sc-for><input aria-label="Rispondi a Giulia" type="text" placeholder="Rispondi" value="{{ draft }}" onChange="{{ type }}" style="height: 32px; box-sizing: border-box; border: 1px solid #6b7490; border-radius: 6px; padding: 0 8px; font: inherit"><button onClick="{{ send }}" style="height: 32px; padding: 0 12px; border: 1px solid #6b7490; border-radius: 6px; background: transparent; color: inherit; font-weight: 500; align-self: flex-start">Invia</button></div></div>
+</div>
+    </div>
+    <sc-if value="{{ pdf }}" hint-placeholder-val="{{ false }}">
+    <aside aria-label="Anteprima PDF" style="width: 420px; flex: none; box-sizing: border-box; padding: 16px; display: flex">
+      <div style="flex: 1; background: #fff; box-shadow: 0 6px 20px rgba(27,32,48,0.18); padding: 40px 32px; font-family: 'STIX Two Text', serif; font-size: 14px; line-height: 1.5">
+        <div style="font-size: 20px; font-weight: 600; margin-bottom: 16px">1&ensp;Introduzione</div>
+        <p style="margin: 0">Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale. {{ sentence }}</p>
+      </div>
+    </aside>
+    </sc-if>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+const s = this.state || {};
+const d = s.d || '';
+const replies = s.replies || [];
+return {
+sentence: d === 'revert' ? 'La durata della batteria dipende da vari fattori.' : 'La loro autonomia dipende soprattutto da quanto spesso trasmettono.',
+hi: d ? 'transparent' : '#fbe3d3', pending: !d, decided: !!d,
+decision: d === 'revert' ? 'Hai rimesso il testo di prima.' : 'Modifica di Marco accettata.',
+accept: () => this.setState({ d: 'accept' }), revert: () => this.setState({ d: 'revert' }), reopen: () => this.setState({ d: '' }),
+short: !!s.short, long: !s.short, shortLabel: s.short ? 'Torna al principale' : 'Vedi nel testo', toggleShort: () => this.setState({ short: !s.short }),
+replies, draft: s.draft || '', type: (e) => this.setState({ draft: e.target.value }),
+send: () => { const t = ((this.state || {}).draft || '').trim(); if (t) this.setState({ replies: replies.concat([{ text: t }]), draft: '' }); },
+pdf: !!s.pdf, pdfLabel: s.pdf ? 'Chiudi il PDF' : 'Mostra il PDF', togglePdf: () => this.setState({ pdf: !s.pdf })
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Postilla, scegli il testo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=STIX+Two+Text:wght@400;600&display=swap">
+<style>body{margin:0}a{color:#2747d6;text-decoration:none}a:hover{color:#1b329c}button{font:inherit;cursor:pointer}:focus-visible{outline:2px solid #2747d6;outline-offset:2px}</style>
+</helmet>
+<div style="height: 800px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px; padding: 40px 80px; font-family: 'IBM Plex Sans', sans-serif; font-size: 14px; color: #1b2030; background: #eef1f6">
+  <div style="display: flex; align-items: flex-start; gap: 24px">
+    <div style="flex: 1">
+      <h1 style="margin: 0 0 8px; font-size: 24px">Tu e Marco avete cambiato la stessa frase</h1>
+      <div style="color: #565e73">Introduzione, seconda frase. Scegli il testo da tenere: entrambe le versioni restano in cronologia.</div>
+    </div>
+    <a href="Main.dc.html" style="padding: 8px 4px; font-weight: 600">Decidi più tardi</a>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+    <section style="background: #fff; border: 2px solid {{ mineBorder }}; border-radius: 8px; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+      <h2 style="margin: 0; font-size: 15px; color: #2747d6">La tua versione</h2>
+      <p style="margin: 0; font-family: 'STIX Two Text', serif; font-size: 20px; line-height: 1.5">La loro autonomia dipende <span style="background: #dfe5f8">in primo luogo dalla frequenza di trasmissione</span>.</p>
+      <button onClick="{{ pickMine }}" style="align-self: flex-start; height: 40px; padding: 0 16px; border: 1px solid #2747d6; border-radius: 8px; background: #fff; color: #2747d6; font-weight: 600">Tieni la mia</button>
+    </section>
+    <section style="background: #fff; border: 2px solid {{ theirsBorder }}; border-radius: 8px; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+      <h2 style="margin: 0; font-size: 15px; color: #9a3412">La versione di Marco</h2>
+      <p style="margin: 0; font-family: 'STIX Two Text', serif; font-size: 20px; line-height: 1.5">La loro autonomia dipende <span style="background: #fbeee8">soprattutto da quanto spesso trasmettono</span>.</p>
+      <button onClick="{{ pickTheirs }}" style="align-self: flex-start; height: 40px; padding: 0 16px; border: 1px solid #9a3412; border-radius: 8px; background: #fff; color: #9a3412; font-weight: 600">Tieni quella di Marco</button>
+    </section>
+  </div>
+  <section style="background: #fff; box-shadow: 0 6px 20px rgba(27,32,48,0.14); padding: 32px 40px; display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; justify-content: space-between; align-items: center"><h2 style="margin: 0; font-size: 15px">Come sarà il paragrafo</h2><button onClick="{{ pickBoth }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500">Tieni entrambe</button></div>
+    <p style="margin: 0; font-family: 'STIX Two Text', serif; font-size: 18px; line-height: 1.6">Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale. <span style="background: {{ resultBg }}">{{ result }}</span></p>
+  </section>
+  <div style="display: flex; justify-content: flex-end">
+    <button onClick="{{ confirm }}" disabled="{{ notChosen }}" style="height: 44px; padding: 0 24px; border: 0; border-radius: 8px; background: {{ confirmBg }}; color: #fff; font-weight: 600">{{ confirmLabel }}</button>
+    <sc-if value="{{ done }}" hint-placeholder-val="{{ false }}"><a href="Main.dc.html" style="margin-left: 16px; align-self: center; font-weight: 600">Torna all&#39;articolo</a></sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+const s = this.state || {};
+const mine = 'La loro autonomia dipende in primo luogo dalla frequenza di trasmissione.';
+const theirs = 'La loro autonomia dipende soprattutto da quanto spesso trasmettono.';
+const c = s.choice;
+const set = (choice) => () => this.setState({ choice, done: false });
+return {
+pickMine: set('mine'), pickTheirs: set('theirs'), pickBoth: set('both'),
+mineBorder: c === 'mine' || c === 'both' ? '#2747d6' : '#d5dbe6',
+theirsBorder: c === 'theirs' || c === 'both' ? '#9a3412' : '#d5dbe6',
+result: c === 'mine' ? mine : c === 'theirs' ? theirs : c === 'both' ? mine + ' ' + theirs : 'Scegli una versione per vederla qui.',
+resultBg: c ? '#fff1b8' : 'transparent',
+notChosen: !c,
+confirmBg: c ? '#2747d6' : '#636b7e',
+confirmLabel: s.done ? 'Sincronizzato' : 'Conferma e sincronizza',
+done: !!s.done,
+confirm: () => this.setState({ done: true })
+};
+}
+}
+</script>
+</body>
+</html>

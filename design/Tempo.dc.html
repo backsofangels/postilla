@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Idea D: linea del tempo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="height: 800px; box-sizing: border-box; display: flex; flex-direction: column; font-family: 'IBM Plex Sans', sans-serif; font-size: 14px; background: #eef1f6; color: #1b2030">
+<div style="display: flex; align-items: center; gap: 24px; height: 56px; flex: none; padding: 0 24px; background: #ffffff; color: #1b2030; border-bottom: 1px solid #d5dbe6"><span style="font-family: 'STIX Two Text', serif; font-size: 22px; font-weight: 600">Postilla*</span><span style="flex: 1">Articolo sensori 2027</span><span>Cronologia</span><span style="font-weight: 600">Sincronizza</span></div>
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 24px">
+  <div style="background: #fff; border-radius: 8px; padding: 32px; font-family: 'STIX Two Text', serif; font-size: 18px; line-height: 1.6"><div style="font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; color: #565e73; margin-bottom: 16px">Ieri</div>Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale. <del style="background: #fbe4e4; color: #8a1c1c">La durata della batteria dipende da vari fattori.</del></div>
+  <div style="background: #fff; border-radius: 8px; padding: 32px; font-family: 'STIX Two Text', serif; font-size: 18px; line-height: 1.6"><div style="font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; color: #2747d6; margin-bottom: 16px">Adesso</div>Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale. <span style="background: #dcf2e8">La loro autonomia dipende soprattutto da quanto spesso trasmettono.</span></div>
+</div>
+<div style="flex: none; background: #fff; border-top: 1px solid #d5dbe6; padding: 32px 24px 40px">
+  <div style="font-size: 18px; font-weight: 600; margin-bottom: 24px">Scorri la storia del documento</div>
+  <div style="display: flex; align-items: flex-start"><div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center"><span style="width: 12px; height: 12px; border-radius: 10px; background: #2747d6; box-shadow: 0 0 0 0px #dfe5f8"></span><strong>Inizio</strong><span style="color: #565e73">venerdì</span></div><div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center"><span style="width: 12px; height: 12px; border-radius: 10px; background: #2747d6; box-shadow: 0 0 0 0px #dfe5f8"></span><strong>Bozza del metodo</strong><span style="color: #565e73">lunedì</span></div><div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center"><span style="width: 12px; height: 12px; border-radius: 10px; background: #0f6b54; box-shadow: 0 0 0 0px #dfe5f8"></span><strong>Secondo test</strong><span style="color: #565e73">Giulia, ieri</span></div><div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center"><span style="width: 20px; height: 20px; border-radius: 10px; background: #9a3412; box-shadow: 0 0 0 6px #dfe5f8"></span><strong>Frase sull'autonomia</strong><span style="color: #565e73">Marco, ora</span></div><div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center"><span style="width: 12px; height: 12px; border-radius: 10px; background: #8a92a6; box-shadow: 0 0 0 0px #dfe5f8"></span><strong>Consegna</strong><span style="color: #565e73">da segnare</span></div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Postilla</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div id="problem" role="alert" hidden>
+      <span id="problem-text"></span>
+      <!-- Discard comes first, so it never appears under a cursor that is on the other button. -->
+      <button id="discard" data-t="problem.discard" hidden></button>
+      <button id="save-copy" data-t="problem.saveCopy" hidden></button>
+    </div>
+
+    <main id="start">
+      <h1 class="brand">Postilla<span>*</span></h1>
+      <p data-t="start.intro"></p>
+      <button class="primary" data-open-folder data-t="folder.open"></button>
+    </main>
+
+    <div id="project" hidden>
+      <header>
+        <span class="brand">Postilla<span>*</span></span>
+        <strong id="project-name"></strong>
+        <span id="status" role="status"></span>
+        <button data-open-folder data-t="folder.openAnother"></button>
+      </header>
+      <nav data-t-label="files.title">
+        <h2 data-t="files.title"></h2>
+        <ul id="files"></ul>
+      </nav>
+      <main>
+        <p id="hint" data-t="editor.hint"></p>
+        <div id="editor" hidden></div>
+      </main>
+    </div>
+  </body>
+</html>

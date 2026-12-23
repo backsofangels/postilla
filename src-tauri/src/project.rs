@@ -1,0 +1,223 @@
+//! Reads and writes the files of the open project, without ever losing text.
+
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use tempfile::NamedTempFile;
+
+const MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Codes only: the sentences are in the translation files.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Error {
+    Outside,
+    Missing,
+    NotText,
+    TooBig,
+    Changed,
+    ReadOnly,
+    Io,
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::NotFound => Error::Missing,
+            _ => Error::Io,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Entry {
+    name: String,
+    /// Relative to the project, always with `/`.
+    path: String,
+    folder: bool,
+}
+
+/// `root` must be canonical. Follows links, then refuses what is outside.
+fn resolve(root: &Path, path: &str) -> Result<PathBuf, Error> {
+    let full = root.join(path).canonicalize()?;
+    if full.starts_with(root) { Ok(full) } else { Err(Error::Outside) }
+}
+
+/// One level only, folders first. Hidden entries such as `.git` are left out.
+pub fn list(root: &Path, path: &str) -> Result<Vec<Entry>, Error> {
+    let mut entries = Vec::new();
+    for item in fs::read_dir(resolve(root, path)?)? {
+        let item = item?;
+        let Ok(name) = item.file_name().into_string() else { continue };
+        if name.starts_with('.') {
+            continue;
+        }
+        entries.push(Entry {
+            path: if path.is_empty() { name.clone() } else { format!("{path}/{name}") },
+            folder: item.path().is_dir(),
+            name,
+        });
+    }
+    entries.sort_by_key(|e| (!e.folder, e.name.to_lowercase()));
+    Ok(entries)
+}
+
+pub fn read(root: &Path, path: &str) -> Result<String, Error> {
+    read_full(&resolve(root, path)?)
+}
+
+fn read_full(file: &Path) -> Result<String, Error> {
+    if fs::metadata(file)?.len() > MAX_BYTES {
+        return Err(Error::TooBig);
+    }
+    // Strict on purpose: a lossy read would damage the file at the next save.
+    String::from_utf8(fs::read(file)?).map_err(|_| Error::NotText)
+}
+
+/// Writes only if the file still contains `expected`, the text last seen by the editor.
+pub fn save(root: &Path, path: &str, text: &str, expected: &str) -> Result<(), Error> {
+    let file = resolve(root, path)?;
+    let permissions = fs::metadata(&file)?.permissions();
+    if permissions.readonly() {
+        return Err(Error::ReadOnly);
+    }
+    match read_full(&file) {
+        Ok(current) if current == expected => {}
+        Ok(_) | Err(Error::NotText | Error::TooBig) => return Err(Error::Changed),
+        Err(e) => return Err(e),
+    }
+    // Write aside, then replace: a crash leaves the old file or the new one, never half.
+    let mut temp = NamedTempFile::with_prefix_in(".postilla-", file.parent().ok_or(Error::Io)?)?;
+    temp.write_all(text.as_bytes())?;
+    temp.as_file().set_permissions(permissions)?;
+    temp.as_file().sync_all()?;
+    temp.persist(&file).map_err(|e| Error::from(e.error))?;
+    Ok(())
+}
+
+/// Saves next to the original with the first free name (`main-2.tex`) and returns its path.
+pub fn save_copy(root: &Path, path: &str, text: &str) -> Result<String, Error> {
+    // Not a split on `/`: on Windows `\` and drive letters also lead to other folders.
+    let folder = Path::new(path).parent().and_then(Path::to_str).ok_or(Error::Outside)?;
+    let name = Path::new(path).file_name().and_then(OsStr::to_str).ok_or(Error::Outside)?;
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (name, String::new()),
+    };
+    let parent = resolve(root, folder)?;
+    for n in 2..1000 {
+        let copy = format!("{stem}-{n}{extension}");
+        match OpenOptions::new().write(true).create_new(true).open(parent.join(&copy)) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
+                    drop(file);
+                    let _ = fs::remove_file(parent.join(&copy));
+                    return Err(e.into());
+                }
+                return Ok(if folder.is_empty() { copy } else { format!("{folder}/{copy}") });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(Error::Io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A project in a folder with spaces and accents, next to a file outside it.
+    fn project() -> (TempDir, PathBuf) {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("Articolo perché no");
+        fs::create_dir_all(root.join("capitoli")).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        fs::write(root.join("main.tex"), "Perché\r\nsì\r\n").unwrap();
+        fs::write(root.join("capitoli/metodo.tex"), "Metodo\n").unwrap();
+        fs::write(temp.path().join("fuori.tex"), "fuori").unwrap();
+        let root = root.canonicalize().unwrap();
+        (temp, root)
+    }
+
+    #[test]
+    fn lists_folders_first_and_hides_git() {
+        let (_temp, root) = project();
+        let paths = |p| list(&root, p).unwrap().into_iter().map(|e| e.path).collect::<Vec<_>>();
+        assert_eq!(paths(""), ["capitoli", "main.tex"]);
+        assert_eq!(paths("capitoli"), ["capitoli/metodo.tex"]);
+    }
+
+    #[test]
+    fn saves_exact_bytes_and_leaves_no_other_file() {
+        let (_temp, root) = project();
+        let before = read(&root, "main.tex").unwrap();
+        save(&root, "main.tex", "Perché\r\nno\r\n", &before).unwrap();
+        assert_eq!(fs::read(root.join("main.tex")).unwrap(), "Perché\r\nno\r\n".as_bytes());
+        save(&root, "capitoli/metodo.tex", "", "Metodo\n").unwrap();
+        assert_eq!(fs::read(root.join("capitoli/metodo.tex")).unwrap(), b"");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn refuses_paths_outside_the_project() {
+        let (temp, root) = project();
+        let absolute = temp.path().join("fuori.tex");
+        for path in ["../fuori.tex", "capitoli/../../fuori.tex", absolute.to_str().unwrap()] {
+            assert_eq!(read(&root, path), Err(Error::Outside), "{path}");
+            assert_eq!(save(&root, path, "x", "fuori"), Err(Error::Outside), "{path}");
+            assert_eq!(save_copy(&root, path, "x"), Err(Error::Outside), "{path}");
+        }
+        #[cfg(windows)]
+        assert_eq!(save_copy(&root, "..\\fuori.tex", "x"), Err(Error::Outside));
+        assert_eq!(list(&root, ".."), Err(Error::Outside));
+        assert_eq!(fs::read(absolute).unwrap(), b"fuori");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn refuses_text_that_is_not_utf8() {
+        let (_temp, root) = project();
+        fs::write(root.join("vecchio.tex"), b"perch\xe9").unwrap();
+        assert_eq!(read(&root, "vecchio.tex"), Err(Error::NotText));
+    }
+
+    #[test]
+    fn never_overwrites_a_file_changed_by_others() {
+        let (_temp, root) = project();
+        let before = read(&root, "main.tex").unwrap();
+        for changed in [&b"di Marco"[..], b"perch\xe9"] {
+            fs::write(root.join("main.tex"), changed).unwrap();
+            assert_eq!(save(&root, "main.tex", "mio", &before), Err(Error::Changed));
+            assert_eq!(fs::read(root.join("main.tex")).unwrap(), changed);
+        }
+        fs::remove_file(root.join("main.tex")).unwrap();
+        assert_eq!(save(&root, "main.tex", "mio", &before), Err(Error::Missing));
+    }
+
+    #[test]
+    fn refuses_a_read_only_file() {
+        let (_temp, root) = project();
+        let file = root.join("main.tex");
+        let writable = fs::metadata(&file).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&file, locked).unwrap();
+        let before = read(&root, "main.tex").unwrap();
+        assert_eq!(save(&root, "main.tex", "mio", &before), Err(Error::ReadOnly));
+        fs::set_permissions(&file, writable).unwrap();
+    }
+
+    #[test]
+    fn copies_take_the_first_free_name() {
+        let (_temp, root) = project();
+        assert_eq!(save_copy(&root, "main.tex", "a").unwrap(), "main-2.tex");
+        assert_eq!(save_copy(&root, "main.tex", "b").unwrap(), "main-3.tex");
+        assert_eq!(save_copy(&root, "capitoli/metodo.tex", "c").unwrap(), "capitoli/metodo-2.tex");
+        assert_eq!(fs::read(root.join("main-2.tex")).unwrap(), b"a");
+    }
+}

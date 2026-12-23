@@ -1,0 +1,25 @@
+[package]
+name = "postilla"
+version = "0.1.0"
+description = "Editor LaTeX con collaborazione via Git"
+edition = "2024"
+
+[lib]
+# On Windows the library and the binary cannot share a name.
+# See https://github.com/rust-lang/cargo/issues/8519
+name = "postilla_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tempfile = "3"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

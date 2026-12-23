@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Postilla, editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>body{margin:0}a{color:#2747d6;text-decoration:none}a:hover{color:#1b329c}button{font:inherit;cursor:pointer}:focus-visible{outline:2px solid #2747d6;outline-offset:2px}</style>
+</helmet>
+<div style="height: 800px; display: flex; flex-direction: column; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: #1b2030; background: #eef1f6">
+  <header style="display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 56px; flex: none; background: #ffffff; border-bottom: 1px solid #d5dbe6">
+    <a href="Start.dc.html" title="I tuoi progetti" style="color: #1b2030; font-family: 'STIX Two Text', serif; font-size: 22px; font-weight: 600">Postilla<span style="color: #2747d6">*</span></a>
+    <div style="font-weight: 600">Articolo sensori 2027</div>
+    <button onClick="{{ openVariants }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500; white-space: nowrap">Variante: {{ branch }}</button>
+    <div style="flex: 1"></div>
+    <div style="display: flex; gap: 6px" aria-label="Collaboratori">
+      <span title="Tu" style="width: 28px; height: 28px; border-radius: 14px; background: #2747d6; color: #fff; display: grid; place-items: center; font-weight: 600">Tu</span>
+      <span title="Marco" style="width: 28px; height: 28px; border-radius: 14px; background: #9a3412; color: #fff; display: grid; place-items: center; font-weight: 600">M</span>
+      <span title="Giulia" style="width: 28px; height: 28px; border-radius: 14px; background: #0f6b54; color: #fff; display: grid; place-items: center; font-weight: 600">G</span>
+    </div>
+    <button onClick="{{ openInvite }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500">Invita</button>
+    <button onClick="{{ openComments }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500">Commenti ({{ commentCount }})</button>
+    <a href="Cronologia.dc.html" style="padding: 8px 4px; color: #1b2030; font-weight: 500">Cronologia</a>
+    <button onClick="{{ openSave }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500">Salva versione</button>
+    <a href="Conflitto.dc.html" style="height: 36px; padding: 0 14px; border-radius: 8px; background: #2747d6; color: #fff; font-weight: 600; display: flex; align-items: center; gap: 10px">Sincronizza<span style="background: #fff; color: #2747d6; border-radius: 9px; padding: 1px 7px; font-size: 12px">2 novità</span></a>
+  </header>
+  <main style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="File e struttura" style="width: 208px; flex: none; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid #d5dbe6">
+      <div style="font-weight: 600; padding: 0 8px 4px">File</div>
+      <div style="padding: 7px 8px; border-radius: 6px; background: #dfe5f8; font-weight: 500">main.tex</div>
+      <div style="padding: 7px 8px">metodo.tex</div>
+      <div style="padding: 7px 8px">bibliografia.bib</div>
+      <div style="padding: 7px 8px">figure/</div>
+      <div style="font-weight: 600; padding: 20px 8px 4px">Indice</div>
+      <div style="padding: 7px 8px; display: flex; justify-content: space-between">Introduzione<span style="width: 8px; height: 8px; border-radius: 4px; background: #9a3412; align-self: center" title="Modificata da Marco"></span></div>
+      <div style="padding: 7px 8px">Metodo</div>
+      <div style="padding: 7px 8px; display: flex; justify-content: space-between">Risultati<span style="width: 8px; height: 8px; border-radius: 4px; background: #0f6b54; align-self: center" title="Modificata da Giulia"></span></div>
+      <div style="padding: 7px 8px">Conclusioni</div>
+    </nav>
+    <section aria-label="Sorgente LaTeX" style="flex: 1; min-width: 0; background: #ffffff; padding: 20px 24px; overflow: auto; font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.75">
+      <sc-if value="{{ inVariant }}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; padding: 10px 12px; background: #fff1b8; border: 1px solid #c9a400; border-radius: 8px; font-family: 'IBM Plex Sans', sans-serif; line-height: 1.4">
+        <span style="flex: 1 1 200px">Stai scrivendo in <strong>{{ branch }}</strong>. Il principale non cambia.</span>
+        <button onClick="{{ update }}" style="height: 32px; padding: 0 10px; border: 1px solid #d5dbe6; border-radius: 6px; background: #fff; color: #1b2030">Aggiorna dal principale</button>
+        <button onClick="{{ openMerge }}" style="height: 32px; padding: 0 10px; border: 1px solid #d5dbe6; border-radius: 6px; background: #fff; color: #1b2030; font-weight: 600">Porta nel principale</button>
+      </div>
+      </sc-if>
+      <div role="toolbar" aria-label="Inserisci" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; font-family: 'IBM Plex Sans', sans-serif">
+        <span style="color: #565e73">Inserisci</span>
+        <button onClick="{{ addCite }}" style="height: 32px; padding: 0 10px; border: 1px solid #d5dbe6; border-radius: 6px; background: #fff; color: #1b2030">Citazione</button>
+        <button onClick="{{ addTable }}" style="height: 32px; padding: 0 10px; border: 1px solid #d5dbe6; border-radius: 6px; background: #fff; color: #1b2030">Tabella</button>
+        <button onClick="{{ addFigure }}" style="height: 32px; padding: 0 10px; border: 1px solid #d5dbe6; border-radius: 6px; background: #fff; color: #1b2030">Figura</button>
+        <span role="status" style="flex: 1 1 160px; text-align: right; color: #565e73; line-height: 1.4">{{ status }}</span>
+      </div>
+      <div style="color: #2747d6">\section<span style="color: #1b2030">{Introduzione}</span></div>
+      <div style="height: 12px"></div>
+      <div>Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale.</div>
+      <div style="background: #fbeee8; border-radius: 4px; padding: 0 4px; margin: 0 -4px">{{ sentence }}</div>
+      <sc-if value="{{ inMain }}" hint-placeholder-val="{{ true }}">
+      <div style="font-family: 'IBM Plex Sans', sans-serif; margin: 8px 0 12px; border: 1px solid #e3b9a8; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; gap: 12px; line-height: 1.4">
+        <span style="color: #9a3412; font-weight: 600">Marco</span>
+        <span style="flex: 1">ha riscritto questa frase, 12 minuti fa</span>
+        <a href="Cronologia.dc.html" style="font-weight: 600">Vedi prima e dopo</a>
+      </div>
+      </sc-if>
+      <div>In questo lavoro proponiamo una strategia di campionamento adattivo</div>
+      <div>che riduce le trasmissioni senza perdere gli eventi rilevanti <span style="color: #2747d6">\cite</span>{rossi2025}.</div>
+      <div style="height: 12px"></div>
+      <div style="color: #2747d6">\begin<span style="color: #1b2030">{equation}</span></div>
+      <div style="padding-left: 24px">E = N \cdot (E_s + p\,E_t)</div>
+      <div style="color: #2747d6">\end<span style="color: #1b2030">{equation}</span></div>
+      <div style="height: 12px"></div>
+      <div>dove <span style="color: #0f6b54">$p$</span> è la frazione di campioni trasmessi.</div>
+      <sc-for list="{{ inserted }}" as="line" hint-placeholder-count="0"><div style="background: #eef1fd; white-space: pre-wrap; min-height: 22px">{{ line.text }}</div></sc-for>
+    </section>
+    <sc-if value="{{ panelOpen }}" hint-placeholder-val="{{ false }}">
+    <aside style="width: 440px; box-sizing: border-box; flex: none; padding: 20px; display: flex; flex-direction: column; gap: 16px; border-left: 1px solid #d5dbe6; background: #fff; overflow: auto">
+      <div style="display: flex; justify-content: space-between; align-items: center"><h2 style="margin: 0; font-size: 18px">{{ panelTitle }}</h2><button onClick="{{ closePanel }}" style="height: 32px; padding: 0 10px; border: 1px solid #d5dbe6; border-radius: 6px; background: #fff; color: #1b2030">Chiudi</button></div>
+      <sc-if value="{{ isInvite }}" hint-placeholder-val="{{ false }}">
+        <label for="mail">Email del collaboratore</label>
+        <input id="mail" type="email" placeholder="nome@universita.it" style="height: 36px; box-sizing: border-box; border: 1px solid #b9c1d1; border-radius: 8px; padding: 0 10px; font: inherit">
+        <button onClick="{{ sendInvite }}" style="height: 36px; border: 0; border-radius: 8px; background: #2747d6; color: #fff; font-weight: 600">Invia invito</button>
+        <sc-if value="{{ invited }}" hint-placeholder-val="{{ false }}"><div role="status" style="padding: 12px; background: #e7f4ef; border-radius: 8px">Invito simulato. Nell'app vera arriverebbe un'email.</div></sc-if>
+      </sc-if>
+      <sc-if value="{{ isSave }}" hint-placeholder-val="{{ false }}">
+        <label for="ver">Che cosa hai fatto?</label>
+        <input id="ver" type="text" placeholder="Es. Introduzione rivista" style="height: 36px; box-sizing: border-box; border: 1px solid #b9c1d1; border-radius: 8px; padding: 0 10px; font: inherit">
+        <button onClick="{{ saveVersion }}" style="height: 36px; border: 0; border-radius: 8px; background: #2747d6; color: #fff; font-weight: 600">Salva</button>
+      </sc-if>
+      <sc-if value="{{ isVariants }}" hint-placeholder-val="{{ false }}">
+        <span style="color: #565e73">Copie del documento su cui provare modifiche senza toccare il principale.</span>
+        <sc-for list="{{ variants }}" as="b" hint-placeholder-count="2">
+          <button onClick="{{ b.pick }}" aria-pressed="{{ b.on }}" style="text-align: left; padding: 12px; border: 1px solid {{ b.border }}; background: {{ b.bg }}; border-radius: 8px; color: #1b2030"><strong>{{ b.name }}</strong></button>
+        </sc-for>
+        <label for="var">Nuova variante, partendo dal principale</label>
+        <input id="var" type="text" placeholder="Es. Risposta ai revisori" value="{{ varName }}" onChange="{{ typeVar }}" style="height: 36px; box-sizing: border-box; border: 1px solid #b9c1d1; border-radius: 8px; padding: 0 10px; font: inherit">
+        <button onClick="{{ createVariant }}" style="height: 36px; border: 0; border-radius: 8px; background: #2747d6; color: #fff; font-weight: 600">Crea variante</button>
+        <sc-if value="{{ inVariant }}" hint-placeholder-val="{{ false }}"><button onClick="{{ archive }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500">Archivia la variante attuale</button></sc-if>
+        <sc-if value="{{ canUndo }}" hint-placeholder-val="{{ false }}"><button onClick="{{ undo }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500">Annulla l'ultima unione</button></sc-if>
+      </sc-if>
+      <sc-if value="{{ isMerge }}" hint-placeholder-val="{{ false }}">
+        <span>Ecco cosa cambia nel principale se porti <strong>{{ branch }}</strong>.</span>
+        <div style="padding: 12px; background: #fbe4e4; border-radius: 8px"><strong>Adesso</strong><br><span>{{ mainSentence }}</span></div>
+        <div style="padding: 12px; background: #dcf2e8; border-radius: 8px"><strong>Dopo</strong><br><span>{{ sentence }}</span></div>
+        <span>{{ extraNote }}</span>
+        <button onClick="{{ merge }}" style="height: 36px; border: 0; border-radius: 8px; background: #2747d6; color: #fff; font-weight: 600">Conferma</button>
+      </sc-if>
+      <sc-if value="{{ isComments }}" hint-placeholder-val="{{ false }}">
+        <sc-for list="{{ comments }}" as="c" hint-placeholder-count="2">
+          <div style="border: 1px solid #d5dbe6; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px"><strong>{{ c.who }}</strong><span style="color: #565e73">{{ c.where }}</span><span>{{ c.text }}</span></div>
+        </sc-for>
+        <label for="rep">Il tuo commento</label>
+        <input id="rep" type="text" value="{{ draft }}" onChange="{{ type }}" style="height: 36px; box-sizing: border-box; border: 1px solid #b9c1d1; border-radius: 8px; padding: 0 10px; font: inherit">
+        <button onClick="{{ addComment }}" style="height: 36px; border: 0; border-radius: 8px; background: #2747d6; color: #fff; font-weight: 600">Pubblica</button>
+      </sc-if>
+    </aside>
+    </sc-if>
+    <sc-if value="{{ pdfOpen }}" hint-placeholder-val="{{ true }}">
+    <section aria-label="Anteprima PDF" style="width: 440px; flex: none; padding: 16px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid #d5dbe6">
+      <sc-if value="{{ hasError }}" hint-placeholder-val="{{ false }}">
+        <div role="alert" style="border: 1px solid #d99a9a; background: #fbe4e4; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+          <strong>La tabella non è chiusa</strong>
+          <span>Manca la riga \end{tabular} dopo l'ultima riga della tabella. L'anteprima mostra l'ultima compilazione riuscita.</span>
+          <button onClick="{{ fixError }}" style="align-self: flex-start; height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: #8a1c1c; color: #fff; font-weight: 600">Aggiungi la riga</button>
+        </div>
+      </sc-if>
+      <div style="display: flex; justify-content: space-between; color: #565e73"><span>Compilato sul tuo computer</span><span>Pagina 1 di 8</span></div>
+      <div style="flex: 1; background: #ffffff; box-shadow: 0 6px 20px rgba(27,32,48,0.14); padding: 40px 36px; font-family: 'STIX Two Text', serif; font-size: 14px; line-height: 1.45; text-align: justify">
+        <div style="font-size: 20px; font-weight: 600; text-align: center; line-height: 1.25">Campionamento adattivo per reti di sensori</div>
+        <div style="text-align: center; margin: 8px 0 24px">Autori dell'articolo</div>
+        <div style="font-size: 16px; font-weight: 600; margin-bottom: 8px">1&ensp;Introduzione</div>
+        <p style="margin: 0">Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale. {{ sentence }} In questo lavoro proponiamo una strategia di campionamento adattivo che riduce le trasmissioni senza perdere gli eventi rilevanti [1].</p>
+        <p style="text-align: center; font-style: italic; margin: 16px 0">E = N · (E<sub>s</sub> + p E<sub>t</sub>)</p>
+        <p style="margin: 0">dove <i>p</i> è la frazione di campioni trasmessi.<sc-if value="{{ hasCite }}" hint-placeholder-val="{{ false }}"> Un approccio simile è descritto in [2].</sc-if></p>
+        <sc-if value="{{ tableOk }}" hint-placeholder-val="{{ false }}"><div style="margin: 16px auto; width: 220px; border-top: 2px solid #1b2030; border-bottom: 2px solid #1b2030; text-align: center">Strategia &emsp; Trasmissioni<br>Fissa &emsp; [valore]<br>Adattiva &emsp; [valore]</div></sc-if>
+        <sc-if value="{{ hasFigure }}" hint-placeholder-val="{{ false }}"><div style="margin-top: 16px; height: 96px; border: 1px dashed #565e73; display: grid; place-items: center">Figura 1: schema del nodo</div></sc-if>
+      </div>
+    </section>
+    </sc-if>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+const st = this.state || {};
+const panel = st.panel || '';
+const MAIN = 'Principale';
+const base = { sentence: 'La loro autonomia dipende soprattutto da quanto spesso trasmettono.', inserted: [] };
+const docs = st.docs || { [MAIN]: base, 'Versione corta': { sentence: 'La loro autonomia dipende dalle trasmissioni.', inserted: [] } };
+const branch = st.branch || MAIN;
+const doc = docs[branch];
+const inserted = doc.inserted;
+const save = (patch, more) => this.setState(Object.assign({ docs: Object.assign({}, docs, { [branch]: Object.assign({}, doc, patch) }) }, more));
+const go = (name) => () => this.setState({ branch: name, panel: '', status: 'Salvato. Ora sei in ' + name + '.' });
+const extra = st.extra || [];
+const open = (p) => () => this.setState({ panel: p, invited: false });
+const add = (key, lines) => () => { if (doc[key]) return; save({ [key]: true, inserted: inserted.concat(lines.map((t) => ({ text: t }))) }, { status: 'Salvato su questo computer' }); };
+const comments = [
+{ who: 'Giulia', where: 'Metodo, primo paragrafo', text: 'Qui manca come scegliete la soglia.' },
+{ who: 'Marco', where: 'Introduzione', text: 'Ho semplificato la seconda frase, ti torna?' }
+].concat(extra);
+return {
+status: st.status || 'Salvato su questo computer',
+panelOpen: !!panel, pdfOpen: !panel, isInvite: panel === 'invite', isSave: panel === 'save', isComments: panel === 'comments',
+panelTitle: panel === 'variants' ? 'Varianti' : panel === 'merge' ? 'Porta nel principale' : panel === 'invite' ? 'Invita un collaboratore' : panel === 'save' ? 'Salva una versione' : 'Commenti',
+openInvite: open('invite'), openSave: open('save'), openComments: open('comments'), closePanel: open(''),
+invited: !!st.invited, sendInvite: () => this.setState({ invited: true }),
+saveVersion: () => this.setState({ panel: '', status: 'Versione salvata. Sincronizza per condividerla.' }),
+comments, commentCount: comments.length, draft: st.draft || '',
+type: (e) => this.setState({ draft: e.target.value }),
+addComment: () => { const t = (this.state || {}).draft; if (t && t.trim()) this.setState({ extra: extra.concat([{ who: 'Tu', where: 'Introduzione', text: t }]), draft: '' }); },
+inserted,
+addCite: add('hasCite', ['', 'Un approccio simile è descritto in \\cite{bianchi2024}.']),
+addTable: add('hasTable', ['', '\\begin{tabular}{lc}', '  Strategia & Trasmissioni \\\\', '  Fissa & [valore] \\\\', '  Adattiva & [valore] \\\\']),
+addFigure: add('hasFigure', ['', '\\includegraphics{figure/nodo}']),
+hasCite: !!doc.hasCite, hasFigure: !!doc.hasFigure,
+hasError: !!doc.hasTable && !doc.fixed, tableOk: !!doc.hasTable && !!doc.fixed,
+branch, inMain: branch === MAIN, inVariant: branch !== MAIN, isVariants: panel === 'variants', isMerge: panel === 'merge',
+sentence: doc.sentence, mainSentence: docs[MAIN].sentence,
+openVariants: open('variants'),
+openMerge: () => { if (doc.hasTable && !doc.fixed) { this.setState({ panel: '', status: 'Correggi la tabella prima di unire.' }); return; } this.setState({ panel: 'merge' }); },
+extraNote: inserted.length ? 'Verranno aggiunti anche gli elementi inseriti in questa variante.' : '',
+variants: Object.keys(docs).map((name) => ({ name, on: name === branch, border: name === branch ? '#2747d6' : '#d5dbe6', bg: name === branch ? '#dfe5f8' : '#ffffff', pick: go(name) })),
+varName: st.varName || '', typeVar: (e) => this.setState({ varName: e.target.value }),
+createVariant: () => { const n = ((this.state || {}).varName || '').trim(); if (!n || docs[n]) return; this.setState({ docs: Object.assign({}, docs, { [n]: Object.assign({}, docs[MAIN]) }), branch: n, varName: '', panel: '', status: 'Variante creata.' }); },
+update: () => { const m = docs[MAIN]; if (!st.merged && !m.inserted.length) { this.setState({ status: 'Nessuna novità nel principale.' }); return; } this.setState({ status: 'Nell\'app vera qui arriverebbero le novità del principale.' }); },
+merge: () => this.setState({ docs: Object.assign({}, docs, { [MAIN]: Object.assign({}, doc) }), before: docs, branch: MAIN, merged: true, panel: '', status: branch + ' portata nel principale.' }),
+canUndo: !!st.before,
+undo: () => this.setState({ docs: Object.assign({}, docs, { [MAIN]: st.before[MAIN] }), before: null, merged: false, branch: MAIN, panel: '', status: 'Unione annullata.' }),
+archive: () => { const next = Object.assign({}, docs); delete next[branch]; this.setState({ docs: next, branch: MAIN, panel: '', status: branch + ' archiviata.' }); },
+fixError: () => { const i = inserted.map((l) => l.text).lastIndexOf('  Adattiva & [valore] \\\\'); const next = inserted.slice(); next.splice(i + 1, 0, { text: '\\end{tabular}' }); save({ fixed: true, inserted: next }); }
+};
+}
+}
+</script>
+</body>
+</html>

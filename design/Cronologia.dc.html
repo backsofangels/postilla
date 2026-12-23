@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Postilla, cronologia</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>body{margin:0}a{color:#2747d6;text-decoration:none}a:hover{color:#1b329c}button{font:inherit;cursor:pointer}:focus-visible{outline:2px solid #2747d6;outline-offset:2px}</style>
+</helmet>
+<div style="height: 800px; display: flex; flex-direction: column; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: #1b2030; background: #eef1f6">
+  <header style="display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 56px; flex: none; background: #fff; border-bottom: 1px solid #d5dbe6">
+    <a href="Main.dc.html" style="padding: 8px 4px; font-weight: 600">Torna a scrivere</a>
+    <h1 style="margin: 0; font-size: 16px">Cronologia di Articolo sensori 2027</h1>
+  </header>
+  <main style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Versioni" style="width: 360px; flex: none; padding: 16px; display: flex; flex-direction: column; gap: 8px; border-right: 1px solid #d5dbe6; overflow: auto">
+      <sc-for list="{{ versions }}" as="v" hint-placeholder-count="4">
+        <button onClick="{{ v.pick }}" aria-pressed="{{ v.on }}" style="text-align: left; padding: 12px; border-radius: 8px; border: 1px solid {{ v.border }}; background: {{ v.bg }}; color: #1b2030; display: flex; gap: 12px">
+          <span style="width: 10px; height: 10px; border-radius: 5px; background: {{ v.color }}; flex: none; margin-top: 4px"></span>
+          <span style="display: flex; flex-direction: column; gap: 4px">
+            <span style="font-weight: 600; font-size: 14px">{{ v.name }}</span>
+            <span style="color: #565e73">{{ v.meta }}</span>
+          </span>
+        </button>
+      </sc-for>
+    </nav>
+    <section aria-label="Cosa è cambiato" style="flex: 1; min-width: 0; padding: 24px 40px; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: center; gap: 16px">
+        <div style="flex: 1">
+          <h2 style="margin: 0 0 4px; font-size: 20px">{{ current.name }}</h2>
+          <div style="color: #565e73">{{ current.summary }}</div>
+        </div>
+        <button onClick="{{ deliver }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 500; font-weight: 600">{{ deliverLabel }}</button>
+        <button onClick="{{ restore }}" style="height: 36px; padding: 0 14px; border: 1px solid #b9c1d1; border-radius: 8px; background: #fff; color: #1b2030; font-weight: 600">Torna a questa versione</button>
+      </div>
+      <sc-if value="{{ restored }}" hint-placeholder-val="{{ false }}">
+        <div role="status" style="padding: 12px; border: 1px solid #9fcabb; background: #e7f4ef; border-radius: 8px">Versione ripristinata. Le versioni successive restano in cronologia, quindi puoi annullare.</div>
+      </sc-if>
+      <div style="background: #fff; box-shadow: 0 6px 20px rgba(27,32,48,0.14); padding: 40px 48px; font-family: 'STIX Two Text', serif; font-size: 18px; line-height: 1.6; max-width: 640px">
+        <div style="font-size: 20px; font-weight: 600; margin-bottom: 12px">{{ current.section }}</div>
+        <p style="margin: 0">{{ current.before }} <del style="color: #8a1c1c; background: #fbe4e4">{{ current.removed }}</del> <ins style="color: #0b5a43; background: #dcf2e8; text-decoration: none">{{ current.added }}</ins> {{ current.after }}</p>
+      </div>
+      <div style="color: #565e73">Barrato: testo tolto. Evidenziato in verde: testo aggiunto.</div>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+const data = [
+{ name: "Frase sull'autonomia", meta: 'Marco, 12 minuti fa', color: '#9a3412', section: 'Introduzione', before: 'Le reti di sensori a basso consumo sono ormai comuni nel monitoraggio ambientale.', removed: 'La durata della batteria dipende da vari fattori.', added: 'La loro autonomia dipende soprattutto da quanto spesso trasmettono.', after: '', summary: 'Una frase riscritta' },
+{ name: 'Risultati del secondo test', meta: 'Giulia, ieri alle 17:05', color: '#0f6b54', section: 'Risultati', before: 'Nel secondo test', removed: '', added: 'la frazione di campioni trasmessi diminuisce', after: 'rispetto alla strategia a intervallo fisso.', summary: 'Un paragrafo ampliato' },
+{ name: 'Bozza del metodo', meta: 'Tu, lunedì', color: '#2747d6', section: 'Metodo', before: 'Il nodo decide se trasmettere', removed: 'a intervalli regolari.', added: 'in base alla variazione del segnale.', after: '', summary: 'Sezione Metodo aggiornata' },
+{ name: 'Inizio del progetto', meta: 'Tu, venerdì scorso', color: '#2747d6', section: 'Introduzione', before: '', removed: '', added: 'Le reti di sensori sono comuni.', after: '', summary: 'Primo testo' }
+];
+const sel = this.state && this.state.sel != null ? this.state.sel : 0;
+const versions = data.map((d, i) => ({ name: d.name, meta: d.meta, color: d.color, on: i === sel, bg: i === sel ? '#dfe5f8' : '#ffffff', border: i === sel ? '#2747d6' : '#d5dbe6', pick: () => this.setState({ sel: i, restored: false }) }));
+return { versions, current: Object.assign({}, data[sel], { name: versions[sel].name }), restored: !!(this.state && this.state.restored), deliverLabel: this.state && this.state.done && this.state.done[sel] ? 'Consegnata' : 'Segna come consegnata', deliver: () => this.setState({ done: Object.assign({}, this.state && this.state.done, { [sel]: true }) }), restore: () => this.setState({ restored: true }) };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Parole dell'interfaccia e cosa fa Git
+
+| Interfaccia | Git |
+|---|---|
+| Salvataggio automatico | salvataggio dei file su disco |
+| Salva versione | commit |
+| Sincronizza | commit, fetch, merge, push |
+| Torna a questa versione | nuovo commit con il contenuto precedente |
+| Scegli il testo | risoluzione dei conflitti, frase per frase |
+| Principale | ramo principale |
+| Variante | branch |
+| Porta nel principale | merge nel ramo principale, con anteprima |
+| Aggiorna dal principale | merge del principale nella variante |
+| Archivia | la variante sparisce dall'elenco senza perdere la storia |
+| Segna come consegnata | tag |
+
+Varianti: si vede sempre in quale si è; niente varianti di varianti; salvataggio prima di ogni cambio.
