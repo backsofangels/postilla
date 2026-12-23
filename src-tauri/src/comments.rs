@@ -55,6 +55,12 @@ pub struct Comments {
     unread: Vec<String>,
 }
 
+/// Whether a path, from any folder above, is the one of a comment.
+pub fn is_message(path: &str) -> bool {
+    let mut names = path.rsplit('/');
+    names.next().is_some_and(|name| name.ends_with(".json")) && names.next() == Some(FOLDER)
+}
+
 fn is_name(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }

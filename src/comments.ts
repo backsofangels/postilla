@@ -63,13 +63,17 @@ function place(threads: Thread[], doc: Text, known: Placed[]): Placed[] {
   });
 }
 
+const newIn = (path: string) => `new ${path}`;
+
 /** The comments beside the text, each one next to its words. */
 export class Comments {
   #threads: Thread[] = [];
   #last = "";
   #showResolved = false;
-  /** Texts not sent yet: they survive a change of file. */
+  /** Texts not sent yet, by thread or by file: they survive when the file closes or changes. */
   #drafts = new Map<string, string>();
+  /** The words each new comment is about. */
+  #anchors = new Map<string, Anchor>();
   #request = 0;
 
   constructor(private project: Project) {}
@@ -80,7 +84,29 @@ export class Comments {
     this.#threads = [];
     this.#last = "";
     this.#drafts.clear();
+    this.#anchors.clear();
     this.project.counted(new Map(), 0, []);
+  }
+
+  /** Some text would be lost by closing the project. */
+  get unsent() {
+    return [...this.#drafts.values()].some((text) => text.trim());
+  }
+
+  /** The new comment not sent yet goes with its file. */
+  moved(from: string, to: string) {
+    for (const drafts of [this.#drafts, this.#anchors] as Map<string, unknown>[]) {
+      if (!drafts.has(newIn(from))) continue;
+      drafts.set(newIn(to), drafts.get(newIn(from)));
+      drafts.delete(newIn(from));
+    }
+  }
+
+  /** Opens again the comment that was half written. Without its words, it goes at the top. */
+  #draftIn(path: string, doc: Text) {
+    const anchor = this.#anchors.get(newIn(path));
+    if (!anchor || !this.#drafts.get(newIn(path))?.trim()) return undefined;
+    return locate(doc.sliceString(0, undefined, "\n"), anchor) ?? { from: 0, to: 0 };
   }
 
   async refresh() {
@@ -127,7 +153,7 @@ export class Comments {
 
   extension(path: string): Extension {
     const field = StateField.define<Shown>({
-      create: ({ doc }) => ({ placed: place(this.#of(path), doc, []), draft: undefined }),
+      create: ({ doc }) => ({ placed: place(this.#of(path), doc, []), draft: this.#draftIn(path, doc) }),
       update(shown, tr) {
         let { placed, draft } = shown;
         if (tr.docChanged) {
@@ -157,6 +183,7 @@ export class Comments {
     const begin = (view: EditorView) => {
       const { from, to } = view.state.selection.main;
       if (from === to) return false;
+      this.#anchors.set(newIn(path), anchorAt(view.state.doc.sliceString(0, undefined, "\n"), from, to));
       view.dispatch({ effects: setDraft.of({ from, to }) });
       view.scrollDOM.querySelector<HTMLElement>(".margin .new textarea")?.focus();
       return true;
@@ -283,18 +310,29 @@ export class Comments {
 
   #newCard(view: EditorView, path: string, shown: StateField<Shown>) {
     const card = element("article", "", "note new");
-    const key = `new ${path}`;
+    const key = newIn(path);
     const field = this.#field(key, t("comments.write"));
+    const anchor = () => {
+      const { draft } = view.state.field(shown);
+      // When the words are gone, what they were still says what the comment is about.
+      if (!draft || draft.from === draft.to) return this.#anchors.get(key);
+      return anchorAt(view.state.doc.sliceString(0, undefined, "\n"), draft.from, draft.to);
+    };
+    field.addEventListener("input", () => {
+      const now = anchor();
+      if (now) this.#anchors.set(key, now);
+    });
     const close = () => {
+      this.#drafts.delete(key);
+      this.#anchors.delete(key);
       view.dispatch({ effects: setDraft.of(undefined) });
       view.focus();
     };
     const buttons = element("div", "", "choice");
     const send = action(t("comments.comment"), async () => {
-      const draft = view.state.field(shown).draft;
-      if (!field.value.trim() || !draft) return field.focus();
-      const text = view.state.doc.sliceString(0, undefined, "\n");
-      const place = { file: path, ...anchorAt(text, draft.from, draft.to) };
+      const words = anchor();
+      if (!field.value.trim() || !words) return field.focus();
+      const place = { file: path, ...words };
       if (!(await this.#send({ place, text: field.value.trim() }, key))) return;
       if (this.project.path() === path) close();
     });
@@ -347,7 +385,9 @@ export function threadsOf(messages: Message[]): Thread[] {
 function entry({ author, date, text }: Message) {
   const item = element("div");
   const line = element("p");
-  line.append(element("strong", author), " ", element("time", dates.format(new Date(date))));
+  const time = new Date(date);
+  // Other programs can write these files too.
+  line.append(element("strong", author), " ", element("time", Number.isNaN(time.getTime()) ? "" : dates.format(time)));
   item.append(line, element("p", text, "said"));
   return item;
 }

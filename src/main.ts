@@ -215,8 +215,19 @@ async function refresh() {
   }
 }
 
+/** Comments not sent yet are in no file: only the user can give them up. */
+async function leaveComments() {
+  if (!comments.unsent) return true;
+  return invoke<boolean>("confirm", {
+    question: t("comments.unsentQuestion"),
+    yes: t("comments.unsentLeave"),
+    no: t("comments.unsentStay"),
+  });
+}
+
 async function openFolder() {
   if (current && !(await current.flush())) return;
+  if (!(await leaveComments())) return;
   await blocking(async () => {
     try {
       const name = await invoke<string | null>("open_folder");
@@ -322,7 +333,10 @@ async function moved(from: string, to: string | undefined) {
   if (!current) return;
   const path = follow(current.path);
   if (path === undefined) closeFile();
-  else if (path !== current.path) showFile(path, current.text, view.state.selection.main.head);
+  else if (path !== current.path) {
+    comments.moved(current.path, path);
+    showFile(path, current.text, view.state.selection.main.head);
+  }
 }
 
 async function created(path: string, isFolder: boolean) {
@@ -449,5 +463,5 @@ window.addEventListener("beforeunload", (event) => {
   event.preventDefault();
 });
 getCurrentWindow().onCloseRequested(async (event) => {
-  if (current && !(await current.flush())) event.preventDefault();
+  if ((current && !(await current.flush())) || !(await leaveComments())) event.preventDefault();
 });
