@@ -14,6 +14,7 @@ import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
+import { Sync } from "./sync";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
 
@@ -361,6 +362,12 @@ async function replaced() {
   else if (text !== file.saved) showFile(file.path, text);
   if (current) compile();
 }
+
+new Sync({
+  flush: async () => !current || current.flush(),
+  changing,
+  say: (text) => ($("status").textContent = text),
+});
 
 new Versions({
   name: () => $("project-name").textContent!,

@@ -34,6 +34,14 @@ pub enum Error {
     GitLocked,
     NoAuthor,
     NoChanges,
+    NoShared,
+    NoCounterpart,
+    NoAccess,
+    Offline,
+    NotSent,
+    PushRefused,
+    Unrelated,
+    OldGit,
     Io,
 }
 

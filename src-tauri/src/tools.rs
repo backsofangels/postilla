@@ -2,7 +2,10 @@
 
 use std::env::{self, consts::EXE_SUFFIX};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::sync::Mutex;
+
+use crate::project::Error;
 
 /// macOS does not give apps the search path of the terminal.
 #[cfg(target_os = "macos")]
@@ -44,4 +47,55 @@ pub fn quiet(command: &mut Command) -> &mut Command {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command
+}
+
+/// Runs one program at a time and can stop it, with the programs it started.
+#[derive(Default)]
+pub struct Runner(Mutex<Process>);
+
+#[derive(Default)]
+struct Process {
+    id: Option<u32>,
+    stopped: bool,
+}
+
+impl Runner {
+    /// Forgets an earlier `stop`.
+    pub fn start(&self) {
+        self.0.lock().unwrap().stopped = false;
+    }
+
+    pub fn stop(&self) {
+        let mut process = self.0.lock().unwrap();
+        process.stopped = true;
+        if let Some(id) = process.id {
+            kill_tree(id);
+        }
+    }
+
+    /// After a `stop`, nothing runs until the next `start`.
+    pub fn run(&self, command: &mut Command) -> Result<Output, Error> {
+        let child = {
+            let mut process = self.0.lock().unwrap();
+            if process.stopped {
+                return Err(Error::Stopped);
+            }
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(command, 0);
+            let child = quiet(command).spawn()?;
+            process.id = Some(child.id());
+            child
+        };
+        let output = child.wait_with_output();
+        let mut process = self.0.lock().unwrap();
+        process.id = None;
+        if process.stopped { Err(Error::Stopped) } else { Ok(output?) }
+    }
+}
+
+fn kill_tree(id: u32) {
+    #[cfg(windows)]
+    let _ = quiet(Command::new("taskkill").args(["/T", "/F", "/PID", &id.to_string()])).output();
+    #[cfg(unix)]
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{id}")]).output();
 }

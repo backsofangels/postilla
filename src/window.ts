@@ -10,21 +10,24 @@ export async function blocking(work: () => Promise<void>) {
   }
 }
 
-/** Nothing can be clicked, not even Esc, until the operation of this dialog ends. */
-export async function busy(dialog: HTMLDialogElement, work: () => Promise<void>) {
+/**
+ * Nothing can be clicked, not even Esc, until the operation of this dialog ends.
+ * `content` is the part to block, when a button of the dialog must go on working.
+ */
+export async function busy(dialog: HTMLDialogElement, work: () => Promise<void>, content: HTMLElement = dialog) {
   if (document.body.inert) return;
   const focused = document.activeElement as HTMLElement | null;
   const stay = (event: Event) => event.preventDefault();
   dialog.addEventListener("cancel", stay);
   dialog.ariaBusy = "true";
   // An open dialog does not follow the inert body.
-  dialog.inert = true;
+  content.inert = true;
   try {
     await blocking(work);
   } finally {
     dialog.removeEventListener("cancel", stay);
     dialog.ariaBusy = "false";
-    dialog.inert = false;
+    content.inert = false;
     if (dialog.open) focused?.focus();
   }
 }

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { withAuthor } from "./author";
 import { explain, type Key, language, t } from "./i18n";
 import { $, busy } from "./window";
 
@@ -8,7 +9,7 @@ interface Change {
   kind: "added" | "deleted" | "modified" | "renamed";
 }
 
-interface Status {
+export interface Status {
   started: boolean;
   changes: Change[];
   separate: string[];
@@ -28,11 +29,6 @@ interface Comparison {
   binary: boolean;
   cut: boolean;
   pieces: Piece[];
-}
-
-interface Author {
-  name: string;
-  email: string;
 }
 
 /** What the rest of the window does for the versions. */
@@ -58,7 +54,6 @@ const dates = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle
 export class Versions {
   #save = $<HTMLDialogElement>("save-panel");
   #history = $<HTMLDialogElement>("history");
-  #author = $<HTMLDialogElement>("author");
   #versions: Version[] = [];
   #selected: Version | undefined;
   #withNow = false;
@@ -83,10 +78,7 @@ export class Versions {
     const message = $<HTMLInputElement>("version-message");
     try {
       const { started, changes, separate } = await invoke<Status>("versions_status");
-      const names = changes.slice(0, LISTED_FILES).map((change) => listItem(describe(change)));
-      const others = changes.length - names.length;
-      if (others > 0) names.push(listItem(t("save.others", { n: String(others) })));
-      $("save-files").replaceChildren(...names);
+      $("save-files").replaceChildren(...fileList(changes));
       const notes: string[] = [];
       if (!changes.length) notes.push(t("error.no_changes"));
       else if (!started) notes.push(t("save.first", { folder: this.project.name() }));
@@ -109,7 +101,7 @@ export class Versions {
     const message = $<HTMLInputElement>("version-message").value.trim();
     await busy(this.#save, async () => {
       try {
-        const done = await this.#withAuthor((author) => invoke("save_version", { message, author }));
+        const done = await withAuthor((author) => invoke("save_version", { message, author }));
         if (!done) return;
         this.#save.close();
         this.project.say(t("status.versionSaved"));
@@ -218,7 +210,7 @@ export class Versions {
       try {
         await this.project.pause();
         let inTheWay: string[] = [];
-        const done = await this.#withAuthor(async (author) => {
+        const done = await withAuthor(async (author) => {
           const values = { message: t("history.restoredMessage", { name }), before: t("history.beforeMessage", { name }) };
           inTheWay = await invoke<string[]>("restore_version", { id: version.id, author, ...values });
         });
@@ -235,38 +227,6 @@ export class Versions {
     });
   }
 
-  /** Runs `work`, asking who the user is only if Git does not know. False if the user gives up. */
-  async #withAuthor(work: (author: Author | null) => Promise<unknown>) {
-    for (let author: Author | null = null; ; ) {
-      try {
-        await work(author);
-        return true;
-      } catch (error) {
-        if (error !== "no_author") throw error;
-        author = await this.#askAuthor();
-        if (!author) return false;
-      }
-    }
-  }
-
-  #askAuthor() {
-    return new Promise<Author | null>((resolve) => {
-      let author: Author | null = null;
-      $("author-form").onsubmit = (event) => {
-        event.preventDefault();
-        author = { name: $<HTMLInputElement>("author-name").value, email: $<HTMLInputElement>("author-email").value };
-        this.#author.close();
-      };
-      this.#author.onclose = () => {
-        document.body.inert = true;
-        resolve(author);
-      };
-      // The question comes in the middle of an operation that blocks the window.
-      document.body.inert = false;
-      this.#author.showModal();
-    });
-  }
-
   #say(text: string, problem = false) {
     $("history-status").textContent = text;
     $("history-status").classList.toggle("problem", problem);
@@ -279,6 +239,13 @@ function byline({ author, mine, date }: Version) {
 
 function describe({ path, old, kind }: Change) {
   return t(`change.${kind}` as Key, { file: path, old: old ?? "" });
+}
+
+export function fileList(changes: Change[]) {
+  const names = changes.slice(0, LISTED_FILES).map((change) => listItem(describe(change)));
+  const others = changes.length - names.length;
+  if (others > 0) names.push(listItem(t("save.others", { n: String(others) })));
+  return names;
 }
 
 function listItem(text: string) {
