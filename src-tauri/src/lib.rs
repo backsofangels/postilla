@@ -1,5 +1,7 @@
 mod compile;
 mod project;
+mod tools;
+mod versions;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -9,6 +11,7 @@ use project::{Entry, Error};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use versions::{Author, Change, Comparison, Status, Version, Versions};
 
 /// The open project folder. Only the folder dialog can change it, so the web
 /// side cannot reach files the user did not choose.
@@ -87,11 +90,66 @@ fn stop_compile(compiler: State<Compiler>) {
     compiler.stop();
 }
 
+#[tauri::command(async)]
+fn versions_status(root: State<Root>, versions: State<Versions>) -> Result<Status, Error> {
+    versions.open(&root.get()?)?.status()
+}
+
+#[tauri::command(async)]
+fn save_version(
+    root: State<Root>,
+    versions: State<Versions>,
+    message: &str,
+    author: Option<Author>,
+) -> Result<(), Error> {
+    versions.open(&root.get()?)?.save(message, author)
+}
+
+#[tauri::command(async)]
+fn list_versions(root: State<Root>, versions: State<Versions>, skip: usize) -> Result<Vec<Version>, Error> {
+    versions.open(&root.get()?)?.list(skip)
+}
+
+#[tauri::command(async)]
+fn version_changes(
+    root: State<Root>,
+    versions: State<Versions>,
+    id: &str,
+    with_now: bool,
+) -> Result<Vec<Change>, Error> {
+    versions.open(&root.get()?)?.changes(id, with_now)
+}
+
+#[tauri::command(async)]
+fn compare_file(
+    root: State<Root>,
+    versions: State<Versions>,
+    id: &str,
+    with_now: bool,
+    change: Change,
+) -> Result<Comparison, Error> {
+    versions.open(&root.get()?)?.compare(id, with_now, &change)
+}
+
+/// Returns the files that stopped it, if any.
+#[tauri::command(async)]
+fn restore_version(
+    root: State<Root>,
+    versions: State<Versions>,
+    id: &str,
+    message: &str,
+    before: &str,
+    author: Option<Author>,
+) -> Result<Vec<String>, Error> {
+    versions.open(&root.get()?)?.restore(id, message, before, author)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Root::default())
         .manage(Compiler::default())
+        .manage(Versions::default())
         .invoke_handler(tauri::generate_handler![
             open_folder,
             list_folder,
@@ -102,7 +160,13 @@ pub fn run() {
             main_file,
             compile,
             read_pdf,
-            stop_compile
+            stop_compile,
+            versions_status,
+            save_version,
+            list_versions,
+            version_changes,
+            compare_file,
+            restore_version
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Postilla")

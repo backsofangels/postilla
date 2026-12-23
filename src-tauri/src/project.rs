@@ -23,6 +23,13 @@ pub enum Error {
     NoMain,
     NoEngine,
     Stopped,
+    NoGit,
+    GitBusy,
+    GitOwner,
+    GitRefused,
+    GitLocked,
+    NoAuthor,
+    NoChanges,
     Io,
 }
 

@@ -25,6 +25,9 @@ export class Preview {
   #path = "";
   #running = false;
   #again = false;
+  /** While the files on disk are being replaced. */
+  #paused = false;
+  #done = Promise.resolve();
   /** Changes with the project, so that late results of the old one are ignored. */
   #project = 0;
 
@@ -51,13 +54,32 @@ export class Preview {
   async compile(path: string) {
     this.#path = path;
     this.#again = true;
-    if (this.#running) return;
+    if (!this.#running) this.#done = this.#runAll();
+    await this.#done;
+  }
+
+  async #runAll() {
     this.#running = true;
-    while (this.#again) {
+    while (this.#again && !this.#paused) {
       this.#again = false;
       await this.#run();
     }
     this.#running = false;
+  }
+
+  /** LaTeX keeps files open, and on Windows nobody can replace them until it ends. */
+  async pause() {
+    this.#paused = true;
+    // Repeated because the run may not have started its program yet.
+    while (this.#running) {
+      await invoke("stop_compile");
+      await Promise.race([this.#done, new Promise((resolve) => setTimeout(resolve, 200))]);
+    }
+  }
+
+  /** Requests made during the pause wait for the next `compile`. */
+  resume() {
+    this.#paused = false;
   }
 
   reset() {

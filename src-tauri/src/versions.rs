@@ -1,0 +1,860 @@
+//! Versions of the project, kept in a normal Git repository by the Git installed on the computer.
+//! Nothing here rewrites history: going back to a version adds a new one.
+
+use std::collections::HashSet;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard};
+
+use serde::{Deserialize, Serialize};
+
+use crate::project::{Error, resolve};
+use crate::tools::{plain, program, quiet, search_path};
+
+const PAGE: usize = 100;
+const MAX_FIRST_FILES: usize = 5000;
+const MAX_PIECES: usize = 20_000;
+/// Bigger files are compared as binary ones.
+const MAX_TEXT: u64 = 2 * 1024 * 1024;
+
+/// Files LaTeX can always write again. Only names that cannot be the user's own data.
+const IGNORED: &str = "*.aux\n*.bcf\n*.blg\n*.fdb_latexmk\n*.fls\n*.run.xml\n*.synctex.gz\n.DS_Store\n";
+
+/// A LaTeX command, a word, or a single sign, with the space before it: Git drops what is between
+/// two words. In the C locale accented letters belong to words.
+const WORD: &str = r"[ \t]*(\\[a-zA-Z]+|[^[:space:][:punct:]]+|[[:punct:]])";
+
+/// One Git operation at a time.
+#[derive(Default)]
+pub struct Versions(Mutex<()>);
+
+pub struct Repository<'a> {
+    git: PathBuf,
+    folder: PathBuf,
+    /// Where `folder` is in its repository: `None` without a repository, empty at the top.
+    prefix: Option<String>,
+    _turn: MutexGuard<'a, ()>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    path: String,
+    /// The name before a rename.
+    old: Option<String>,
+    kind: Kind,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Status {
+    /// Whether this folder already has a history.
+    started: bool,
+    /// What would go in the next version.
+    changes: Vec<Change>,
+    /// Folders with a history of their own, which cannot go in.
+    separate: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Author {
+    name: String,
+    email: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Version {
+    id: String,
+    author: String,
+    mine: bool,
+    date: String,
+    message: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Piece {
+    Same(String),
+    Removed(String),
+    Added(String),
+    /// Lines left out because nothing changes there.
+    Gap,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    /// Not a text, or too big to compare.
+    binary: bool,
+    cut: bool,
+    pieces: Vec<Piece>,
+}
+
+impl Versions {
+    /// `root` must be canonical.
+    pub fn open(&self, root: &Path) -> Result<Repository<'_>, Error> {
+        let turn = self.0.lock().unwrap();
+        let git =
+            search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
+        let mut repository = Repository { git, folder: plain(root), prefix: None, _turn: turn };
+        let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
+        if output.status.success() {
+            repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
+        } else if !text(&output.stderr).contains("not a git repository") {
+            return Err(refusal(&output));
+        }
+        Ok(repository)
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn refusal(output: &Output) -> Error {
+    let message = text(&output.stderr);
+    // The web side gets only the code: these words are not for the user.
+    eprintln!("git: {}", message.trim());
+    if message.contains("dubious ownership") {
+        Error::GitOwner
+    } else if message.contains("index.lock") {
+        Error::GitBusy
+    } else if message.contains("unable to unlink") || message.contains("unable to create file") {
+        Error::GitLocked
+    } else {
+        Error::GitRefused
+    }
+}
+
+/// The parts of a `-z` output.
+fn parts(bytes: &[u8]) -> Vec<String> {
+    bytes.split(|b| *b == 0).filter(|part| !part.is_empty()).map(text).collect()
+}
+
+/// Ids come from the web side: anything else could be read as an option.
+fn check_id(id: &str) -> Result<(), Error> {
+    let valid = matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
+    if valid { Ok(()) } else { Err(Error::Missing) }
+}
+
+impl Repository<'_> {
+    fn output(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, Error> {
+        let mut command = Command::new(&self.git);
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+            command.env_remove(name);
+        }
+        command
+            // Looking at a folder must not start a program chosen by that folder.
+            .args(["-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.safecrlf=false"])
+            .args(["-c", &format!("core.bigFileThreshold={MAX_TEXT}")])
+            .args(args)
+            .current_dir(&self.folder)
+            .envs([("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_LITERAL_PATHSPECS", "1")])
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = quiet(&mut command).spawn()?;
+        // Git reads all of this before it answers, so writing first cannot block.
+        if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+            let _ = stdin.write_all(input);
+        }
+        Ok(child.wait_with_output()?)
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        self.run_with(args, None)
+    }
+
+    fn run_with(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        let output = self.output(args, input)?;
+        if output.status.success() { Ok(output.stdout) } else { Err(refusal(&output)) }
+    }
+
+    fn succeeds(&self, args: &[&str]) -> Result<bool, Error> {
+        Ok(self.output(args, None)?.status.success())
+    }
+
+    /// The pathspec that keeps an operation inside the open folder, when the repository is larger.
+    fn scope(&self) -> &'static [&'static str] {
+        if self.prefix.as_deref().unwrap_or("").is_empty() { &[] } else { &["--", "."] }
+    }
+
+    fn has_versions(&self) -> Result<bool, Error> {
+        Ok(self.prefix.is_some() && self.succeeds(&["rev-parse", "-q", "--verify", "HEAD"])?)
+    }
+
+    /// Stops if another program left something halfway: a new version would hide the problem.
+    fn check_ready(&self) -> Result<(), Error> {
+        let folder = PathBuf::from(text(&self.run(&["rev-parse", "--absolute-git-dir"])?).trim_end());
+        let halfway =
+            ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"];
+        if halfway.iter().any(|name| folder.join(name).exists())
+            || !self.succeeds(&["symbolic-ref", "-q", "HEAD"])?
+            || !self.run(&["ls-files", "-z", "--unmerged"])?.is_empty()
+        {
+            return Err(Error::GitBusy);
+        }
+        Ok(())
+    }
+
+    /// Changes since the last version, and the folders with a history of their own.
+    fn unsaved(&self) -> Result<(Vec<Change>, Vec<String>), Error> {
+        let Some(prefix) = &self.prefix else { return Ok(self.first_files()) };
+        let args = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "."];
+        let (mut changes, mut separate) = (Vec::new(), Vec::new());
+        for entry in parts(&self.run(&args)?) {
+            let Some((state, path)) = entry.split_at_checked(3) else { continue };
+            // Status counts paths from the top of the repository, every other command from here.
+            let path = path.strip_prefix(prefix.as_str()).unwrap_or(path).to_owned();
+            if path.ends_with('/') {
+                separate.push(path);
+                continue;
+            }
+            let kind = match state.as_bytes() {
+                [b'?', ..] => Kind::Added,
+                [_, b'D', _] | [b'D', b' ', _] => Kind::Deleted,
+                [b'A', ..] => Kind::Added,
+                _ => Kind::Modified,
+            };
+            changes.push(Change { path, old: None, kind });
+        }
+        Ok((changes, separate))
+    }
+
+    /// Without a repository Git cannot say what the first version would contain.
+    fn first_files(&self) -> (Vec<Change>, Vec<String>) {
+        let (mut found, mut separate) = (Vec::new(), Vec::new());
+        let mut folders = vec![(self.folder.clone(), String::new())];
+        while let Some((folder, prefix)) = folders.pop() {
+            for item in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = format!("{prefix}{}", item.file_name().to_string_lossy());
+                if item.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    if item.path().join(".git").exists() {
+                        separate.push(path + "/");
+                    } else {
+                        folders.push((item.path(), path + "/"));
+                    }
+                } else if !IGNORED.lines().any(|name| path.ends_with(name.trim_start_matches('*'))) {
+                    found.push(Change { path, old: None, kind: Kind::Added });
+                }
+                if found.len() >= MAX_FIRST_FILES {
+                    return (found, separate);
+                }
+            }
+        }
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        (found, separate)
+    }
+
+    fn setting(&self, name: &str) -> Result<Option<String>, Error> {
+        let output = self.output(&["config", "--get", name], None)?;
+        let value = text(&output.stdout).trim().to_owned();
+        Ok((output.status.success() && !value.is_empty()).then_some(value))
+    }
+
+    /// Never invents a name: without a valid one, the user has to say it.
+    fn check_author(&self, author: &Option<Author>) -> Result<(), Error> {
+        let known = match author {
+            Some(Author { name, email }) => {
+                let good = |s: &str| !s.trim().is_empty() && !s.contains(['<', '>', '\n', '\0']);
+                good(name) && good(email) && email.contains('@')
+            }
+            None => self.setting("user.name")?.is_some() && self.setting("user.email")?.is_some(),
+        };
+        if known { Ok(()) } else { Err(Error::NoAuthor) }
+    }
+
+    /// Only for this project.
+    fn set_author(&self, author: Option<Author>) -> Result<(), Error> {
+        if let Some(Author { name, email }) = author {
+            self.run(&["config", "--local", "user.name", name.trim()])?;
+            self.run(&["config", "--local", "user.email", email.trim()])?;
+        }
+        Ok(())
+    }
+
+    pub fn status(&self) -> Result<Status, Error> {
+        if self.prefix.is_some() {
+            self.check_ready()?;
+        }
+        let (changes, separate) = self.unsaved()?;
+        Ok(Status { started: self.prefix.is_some(), changes, separate })
+    }
+
+    pub fn save(&mut self, message: &str, author: Option<Author>) -> Result<(), Error> {
+        self.check_author(&author)?;
+        if self.unsaved()?.0.is_empty() {
+            return Err(Error::NoChanges);
+        }
+        if self.prefix.is_none() {
+            self.run(&["init", "-q", "-b", "main"])?;
+            self.prefix = Some(String::new());
+            // An existing file is the user's choice: create_new leaves it alone.
+            if let Ok(mut file) =
+                OpenOptions::new().write(true).create_new(true).open(self.folder.join(".gitignore"))
+            {
+                file.write_all(IGNORED.as_bytes())?;
+            }
+        }
+        self.set_author(author)?;
+        self.check_ready()?;
+        self.record(message, &self.unsaved()?.0)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.folder.join(path).symlink_metadata().is_ok()
+    }
+
+    /// Adds a version with these changes and nothing else.
+    fn record(&self, message: &str, changes: &[Change]) -> Result<(), Error> {
+        // Deleted files go by themselves: `add` refuses them when their name is now ignored.
+        let paths = |deleted: bool| {
+            let chosen = changes.iter().filter(|c| (c.kind == Kind::Deleted) == deleted);
+            chosen.map(|c| c.path.as_str()).collect::<Vec<_>>().join("\0")
+        };
+        let (gone, kept) = (paths(true), paths(false));
+        let list = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+        if !gone.is_empty() {
+            self.run_with(&["update-index", "--force-remove", "-z", "--stdin"], Some(gone.as_bytes()))?;
+        }
+        // Without any path Git would add everything.
+        if !kept.is_empty() {
+            self.run_with(&["add", "-A", list[0], list[1]], Some(kept.as_bytes()))?;
+        }
+        let message = format!("--message={message}");
+        if self.scope().is_empty() {
+            self.run(&["commit", "-q", &message])?;
+        } else {
+            let all = [gone, kept].join("\0");
+            let all = all.trim_matches('\0').as_bytes();
+            self.run_with(&["commit", "-q", &message, "--only", list[0], list[1]], Some(all))?;
+        }
+        Ok(())
+    }
+
+    /// The most recent first, a page at a time.
+    pub fn list(&self, skip: usize) -> Result<Vec<Version>, Error> {
+        if !self.has_versions()? {
+            return Ok(Vec::new());
+        }
+        let me = self.setting("user.email")?;
+        let (skip, count) = (format!("--skip={skip}"), format!("--max-count={PAGE}"));
+        let format = "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%s";
+        let mut args = vec!["log", "-z", "--no-show-signature", format, &skip, &count];
+        args.extend(self.scope());
+        let versions = parts(&self.run(&args)?);
+        Ok(versions
+            .iter()
+            .filter_map(|line| {
+                let mut fields = line.splitn(5, '\x1f').map(str::to_owned);
+                let (id, author, email) = (fields.next()?, fields.next()?, fields.next()?);
+                let mine = Some(&email) == me.as_ref();
+                Some(Version { id, author, mine, date: fields.next()?, message: fields.next()? })
+            })
+            .collect())
+    }
+
+    /// The command that compares a version with the one before it, or with the files as they are now.
+    fn difference<'a>(id: &'a str, with_now: bool) -> Vec<&'a str> {
+        let mut args = if with_now {
+            vec!["diff", "--no-renames", id]
+        } else {
+            vec!["show", "--format=", "--find-renames", "-m", "--first-parent", id]
+        };
+        args.extend(["--relative", "--no-ext-diff", "--no-textconv"]);
+        args
+    }
+
+    pub fn changes(&self, id: &str, with_now: bool) -> Result<Vec<Change>, Error> {
+        check_id(id)?;
+        let mut args = Self::difference(id, with_now);
+        args.extend(["--name-status", "-z", "--", "."]);
+        let mut changes = Vec::new();
+        let output = self.run(&args)?;
+        let mut fields = parts(&output).into_iter();
+        while let (Some(state), Some(path)) = (fields.next(), fields.next()) {
+            changes.push(match state.trim_start().as_bytes().first() {
+                Some(b'R') => {
+                    let Some(new) = fields.next() else { break };
+                    Change { path: new, old: Some(path), kind: Kind::Renamed }
+                }
+                Some(b'A') => Change { path, old: None, kind: Kind::Added },
+                Some(b'D') => Change { path, old: None, kind: Kind::Deleted },
+                _ => Change { path, old: None, kind: Kind::Modified },
+            });
+        }
+        if with_now {
+            // Git compares only the files it knows. A new one is still a difference.
+            let known: HashSet<_> = parts(&self.run(&["ls-files", "-z"])?).into_iter().collect();
+            let new = |c: &Change| c.kind == Kind::Added && !known.contains(&c.path);
+            changes.extend(self.unsaved()?.0.into_iter().filter(new));
+        }
+        Ok(changes)
+    }
+
+    pub fn compare(&self, id: &str, with_now: bool, change: &Change) -> Result<Comparison, Error> {
+        check_id(id)?;
+        if with_now && change.kind == Kind::Added && self.run(&["ls-files", "-z", "--", &change.path])?.is_empty() {
+            return self.new_file(&change.path);
+        }
+        let words = format!("--word-diff-regex={WORD}");
+        let mut args = Self::difference(id, with_now);
+        args.extend(["--word-diff=porcelain", &words, "--unified=2", "--", &change.path]);
+        args.extend(change.old.as_deref());
+        let output = self.run(&args)?;
+        Ok(read_comparison(&text(&output)))
+    }
+
+    /// Git has nothing to say about a file that is in no version yet.
+    fn new_file(&self, path: &str) -> Result<Comparison, Error> {
+        let file = resolve(&self.folder.canonicalize()?, path)?;
+        let big = file.metadata()?.len() > MAX_TEXT;
+        let content = if big { Vec::new() } else { fs::read(file)? };
+        if big || content.contains(&0) {
+            return Ok(Comparison { binary: true, cut: false, pieces: Vec::new() });
+        }
+        Ok(Comparison { binary: false, cut: false, pieces: vec![Piece::Added(text(&content))] })
+    }
+
+    /// Makes the files as they were in `id`, as a new version. What was not saved yet becomes a
+    /// version first. Returns the files that stopped it, if any.
+    pub fn restore(
+        &self,
+        id: &str,
+        message: &str,
+        before: &str,
+        author: Option<Author>,
+    ) -> Result<Vec<String>, Error> {
+        check_id(id)?;
+        self.check_ready()?;
+        self.check_author(&author)?;
+        self.set_author(author)?;
+        let unsaved = self.unsaved()?.0;
+
+        // Files that are on disk but in no version, because of .gitignore: nothing could bring them back.
+        let mut safe: HashSet<_> = parts(&self.run(&["ls-files", "-z"])?).into_iter().collect();
+        safe.extend(unsaved.iter().filter(|c| c.kind != Kind::Deleted).map(|c| c.path.clone()));
+        let mut in_the_way = Vec::new();
+        for path in self.files_of(id)? {
+            // Also a file where the version has a folder.
+            let above = path.match_indices('/').map(|(end, _)| &path[..end]);
+            let file = above.filter(|p| !self.folder.join(p).is_dir()).chain([path.as_str()]);
+            let blocking = file.filter(|p| !safe.contains(*p) && self.exists(p)).map(str::to_owned).next();
+            if let Some(path) = blocking.filter(|p| !in_the_way.contains(p)) {
+                in_the_way.push(path);
+            }
+        }
+        if !in_the_way.is_empty() {
+            return Ok(in_the_way);
+        }
+
+        if !unsaved.is_empty() {
+            self.record(before, &unsaved)?;
+        }
+        let result = self.bring_back(id).and_then(|()| {
+            if self.succeeds(&["diff", "--cached", "--quiet", "HEAD", "--", "."])? {
+                return Err(Error::NoChanges);
+            }
+            let message = format!("--message={message}");
+            let mut args = vec!["commit", "-q", &message];
+            args.extend(self.scope());
+            self.run(&args).map(|_| ())
+        });
+        if result.is_err() {
+            // Everything was saved a moment ago, so the last version is what the user had.
+            self.bring_back("HEAD")?;
+            // Git forgets the files it had already added. None of them was there before: see above.
+            let last: HashSet<_> = self.files_of("HEAD")?.into_iter().collect();
+            for path in self.files_of(id)?.iter().filter(|path| !last.contains(*path)) {
+                let _ = fs::remove_file(self.folder.join(path));
+            }
+        }
+        result.map(|()| Vec::new())
+    }
+
+    fn files_of(&self, id: &str) -> Result<Vec<String>, Error> {
+        Ok(parts(&self.run(&["ls-tree", "-r", "-z", "--name-only", id])?))
+    }
+
+    fn bring_back(&self, id: &str) -> Result<(), Error> {
+        let source = format!("--source={id}");
+        self.run(&["restore", &source, "--staged", "--worktree", "--", "."]).map(|_| ())
+    }
+}
+
+/// Reads `--word-diff=porcelain`: one piece a line, where `~` stands for the end of a line of text.
+fn read_comparison(output: &str) -> Comparison {
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut started = false;
+    let mut cut = false;
+    let same = |pieces: &mut Vec<Piece>, text: &str| match pieces.last_mut() {
+        Some(Piece::Same(last)) => last.push_str(text),
+        _ => pieces.push(Piece::Same(text.to_owned())),
+    };
+    for line in output.split('\n') {
+        if line.starts_with("@@") {
+            let from_the_top = ["@@ -1,", "@@ -1 ", "@@ -0,"].iter().any(|start| line.starts_with(start));
+            if started || !from_the_top {
+                pieces.push(Piece::Gap);
+            }
+            started = true;
+            continue;
+        }
+        if !started {
+            continue;
+        }
+        if pieces.len() >= MAX_PIECES {
+            cut = true;
+            break;
+        }
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        match line.split_at_checked(1) {
+            Some((" ", text)) => same(&mut pieces, text),
+            Some(("-", text)) => pieces.push(Piece::Removed(text.to_owned())),
+            Some(("+", text)) => pieces.push(Piece::Added(text.to_owned())),
+            Some(("~", _)) => same(&mut pieces, "\n"),
+            _ => {}
+        }
+    }
+    Comparison { binary: !started && output.contains("\nBinary files "), cut, pieces }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    struct Project {
+        _temp: TempDir,
+        root: PathBuf,
+        versions: Versions,
+    }
+
+    impl Project {
+        /// A folder with an awkward name and two files, without a history.
+        fn new() -> Self {
+            let temp = TempDir::new().unwrap();
+            let root = temp.path().join("Tesi perché no");
+            fs::create_dir(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            let project = Project { _temp: temp, root, versions: Versions::default() };
+            project.write("main.tex", "Uno due tre.\n");
+            project.write("capitoli/metodo.tex", "Perché il metodo è così.\n");
+            project
+        }
+
+        fn started() -> Self {
+            let project = Self::new();
+            project.save("Inizio");
+            project
+        }
+
+        fn open(&self) -> Repository<'_> {
+            self.versions.open(&self.root).unwrap()
+        }
+
+        fn save(&self, message: &str) {
+            let author = Author { name: "Anna Rossi".into(), email: "anna@example.org".into() };
+            self.open().save(message, Some(author)).unwrap();
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            text(&self.open().run(args).unwrap())
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let file = self.root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+
+        fn read(&self, path: &str) -> Option<String> {
+            Some(fs::read_to_string(self.root.join(path)).ok()?.replace("\r\n", "\n"))
+        }
+
+        fn messages(&self) -> Vec<String> {
+            self.open().list(0).unwrap().into_iter().map(|v| v.message).collect()
+        }
+
+        fn id(&self, message: &str) -> String {
+            self.open().list(0).unwrap().into_iter().find(|v| v.message == message).unwrap().id
+        }
+
+        fn clean(&self) -> bool {
+            self.open().unsaved().unwrap().0.is_empty()
+        }
+
+        fn hook(&self, script: &str) {
+            let hook = self.root.join(".git/hooks/pre-commit");
+            fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+            #[cfg(unix)]
+            fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn starts_a_history_only_when_the_user_saves() {
+        let project = Project::new();
+        project.write("main.aux", "");
+        let status = project.open().status().unwrap();
+        let paths: Vec<_> = status.changes.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!((status.started, paths), (false, vec!["capitoli/metodo.tex", "main.tex"]));
+        assert!(project.messages().is_empty() && !project.root.join(".git").exists());
+
+        project.save("-m \"Prima\" #1 è");
+        assert_eq!(project.messages(), ["-m \"Prima\" #1 è"]);
+        assert!(project.clean());
+        let tracked = project.git(&["-c", "core.quotepath=false", "ls-files"]);
+        assert_eq!(tracked, ".gitignore\ncapitoli/metodo.tex\nmain.tex\n");
+        assert!(matches!(project.open().save("Vuota", None), Err(Error::NoChanges)));
+        assert!(project.open().list(0).unwrap()[0].mine);
+    }
+
+    #[test]
+    fn asks_who_is_writing_before_touching_the_folder() {
+        let project = Project::new();
+        let author = Author { name: "Anna".into(), email: "non un indirizzo".into() };
+        assert_eq!(project.open().save("x", Some(author)), Err(Error::NoAuthor));
+        assert!(!project.root.join(".git").exists());
+    }
+
+    #[test]
+    fn goes_back_and_forward_without_losing_anything() {
+        for autocrlf in ["true", "false"] {
+            let project = Project::started();
+            project.git(&["config", "core.autocrlf", autocrlf]);
+            project.write("main.tex", "Uno DUE tre.\n");
+            project.write("nuovo.tex", "Nuovo\n");
+            fs::remove_file(project.root.join("capitoli/metodo.tex")).unwrap();
+            project.save("Seconda");
+            // Not saved in any version when the user goes back.
+            project.write("main.tex", "Non salvato\n");
+            project.write("appunti.txt", "Appunti\n");
+
+            let first = project.id("Inizio");
+            assert!(project.open().restore(&first, "Torna", "Prima di tornare", None).unwrap().is_empty());
+            assert_eq!(project.messages(), ["Torna", "Prima di tornare", "Seconda", "Inizio"]);
+            assert_eq!(project.read("main.tex").unwrap(), "Uno due tre.\n");
+            assert_eq!(project.read("capitoli/metodo.tex").unwrap(), "Perché il metodo è così.\n");
+            assert_eq!((project.read("nuovo.tex"), project.read("appunti.txt")), (None, None));
+            assert!(project.clean());
+
+            let kept = project.id("Prima di tornare");
+            project.open().restore(&kept, "Avanti", "-", None).unwrap();
+            assert_eq!(project.read("main.tex").unwrap(), "Non salvato\n");
+            assert_eq!(project.read("appunti.txt").unwrap(), "Appunti\n");
+            assert_eq!(project.read("capitoli/metodo.tex"), None);
+            assert!(project.clean());
+            assert_eq!(project.open().restore(&kept, "Ancora", "-", None), Err(Error::NoChanges));
+        }
+    }
+
+    #[test]
+    fn a_refused_restore_leaves_the_text_as_it_was() {
+        let project = Project::started();
+        project.write("main.tex", "Seconda\n");
+        project.write("nuovo.tex", "Nuovo\n");
+        project.save("Seconda");
+        project.hook("exit 1");
+        let first = project.id("Inizio");
+        assert_eq!(project.open().restore(&first, "Torna", "-", None), Err(Error::GitRefused));
+        assert_eq!(project.read("main.tex").unwrap(), "Seconda\n");
+        assert_eq!(project.read("nuovo.tex").unwrap(), "Nuovo\n");
+        assert!(project.clean());
+        assert_eq!(project.messages(), ["Seconda", "Inizio"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_open_elsewhere_leaves_the_text_as_it_was() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let project = Project::new();
+        project.write("a.tex", "a vecchio\n");
+        project.write("solo-prima.tex", "solo prima\n");
+        project.write("z.tex", "z vecchio\n");
+        project.save("Inizio");
+        fs::remove_file(project.root.join("solo-prima.tex")).unwrap();
+        for path in ["a.tex", "main.tex", "z.tex"] {
+            project.write(path, "seconda\n");
+        }
+        project.save("Seconda");
+        let first = project.id("Inizio");
+        const READ_AND_WRITE_ONLY: u32 = 3;
+        let open = OpenOptions::new().read(true).share_mode(READ_AND_WRITE_ONLY).open(project.root.join("main.tex"));
+        assert_eq!(project.open().restore(&first, "Torna", "-", None), Err(Error::GitLocked));
+        drop(open);
+        for path in ["a.tex", "main.tex", "z.tex"] {
+            assert_eq!(project.read(path).unwrap(), "seconda\n");
+        }
+        assert_eq!(project.read("solo-prima.tex"), None);
+        assert!(project.clean());
+        assert_eq!(project.messages(), ["Seconda", "Inizio"]);
+    }
+
+    #[test]
+    fn never_overwrites_an_ignored_file() {
+        let project = Project::new();
+        project.write("dati.csv", "vecchi\n");
+        project.save("Inizio");
+        project.git(&["rm", "-q", "--cached", "dati.csv"]);
+        project.write(".gitignore", "dati.csv\n");
+        project.write("dati.csv", "nuovi, in nessuna versione\n");
+        let first = project.id("Inizio");
+        assert_eq!(project.open().restore(&first, "Torna", "-", None).unwrap(), ["dati.csv"]);
+        project.save("Dati fuori");
+        assert_eq!(project.open().restore(&first, "Torna", "-", None).unwrap(), ["dati.csv"]);
+        assert_eq!(project.read("dati.csv").unwrap(), "nuovi, in nessuna versione\n");
+        assert_eq!(project.messages(), ["Dati fuori", "Inizio"]);
+        assert!(project.clean() && !project.git(&["ls-files"]).contains("dati.csv"));
+    }
+
+    #[test]
+    fn never_replaces_an_ignored_file_with_a_folder() {
+        let project = Project::new();
+        project.write("dati/a.csv", "a\n");
+        project.save("Inizio");
+        fs::remove_dir_all(project.root.join("dati")).unwrap();
+        project.write(".gitignore", "dati\n");
+        project.write("dati", "in nessuna versione\n");
+        project.save("Un file solo");
+        let first = project.id("Inizio");
+        assert_eq!(project.open().restore(&first, "Torna", "-", None).unwrap(), ["dati"]);
+        assert_eq!(project.read("dati").unwrap(), "in nessuna versione\n");
+    }
+
+    #[test]
+    fn stops_when_another_program_left_a_merge_halfway() {
+        let project = Project::started();
+        project.git(&["checkout", "-q", "-b", "altra"]);
+        project.write("main.tex", "Loro\n");
+        project.save("Loro");
+        project.git(&["checkout", "-q", "main"]);
+        project.write("main.tex", "Mio\n");
+        project.save("Mio");
+        assert!(!project.open().succeeds(&["merge", "-q", "altra"]).unwrap());
+        assert!(matches!(project.open().status(), Err(Error::GitBusy)));
+        assert_eq!(project.open().save("x", None), Err(Error::GitBusy));
+        let first = project.id("Inizio");
+        assert_eq!(project.open().restore(&first, "x", "-", None), Err(Error::GitBusy));
+
+        project.git(&["merge", "--abort"]);
+        project.git(&["merge", "-q", "-X", "theirs", "-m", "Insieme", "altra"]);
+        let joined = project.id("Insieme");
+        let changes = project.open().changes(&joined, false).unwrap();
+        assert_eq!(changes, [Change { path: "main.tex".into(), old: None, kind: Kind::Modified }]);
+        let pieces = project.open().compare(&joined, false, &changes[0]).unwrap().pieces;
+        assert_eq!(pieces[..2], [Piece::Removed("Mio".into()), Piece::Added("Loro".into())]);
+        project.git(&["checkout", "-q", "--detach"]);
+        project.write("main.tex", "Staccato\n");
+        assert_eq!(project.open().save("x", None), Err(Error::GitBusy));
+    }
+
+    #[test]
+    fn stays_inside_a_folder_of_a_larger_repository() {
+        let outer = Project::started();
+        outer.write("fuori.tex", "Fuori, preparato da altri\n");
+        outer.git(&["add", "fuori.tex"]);
+        let inner = Project {
+            _temp: TempDir::new().unwrap(),
+            root: outer.root.join("capitoli"),
+            versions: Versions::default(),
+        };
+        inner.write("metodo.tex", "Cambiato\n");
+        inner.save("Solo capitoli");
+        inner.write("nuovo.tex", "Nuovo\n");
+        fs::remove_file(inner.root.join("metodo.tex")).unwrap();
+        inner.save("Uno nuovo, uno tolto");
+        assert_eq!(inner.git(&["ls-files"]), "nuovo.tex\n");
+        assert_eq!(inner.messages(), ["Uno nuovo, uno tolto", "Solo capitoli", "Inizio"]);
+        let (first, last) = (inner.id("Inizio"), inner.id("Solo capitoli"));
+        let changes = inner.open().changes(&last, false).unwrap();
+        assert_eq!(changes, [Change { path: "metodo.tex".into(), old: None, kind: Kind::Modified }]);
+
+        outer.write("main.tex", "Fuori non salvato\n");
+        inner.open().restore(&first, "Torna", "-", None).unwrap();
+        assert_eq!(inner.read("metodo.tex").unwrap(), "Perché il metodo è così.\n");
+        assert_eq!(inner.read("nuovo.tex"), None);
+        assert_eq!(outer.read("main.tex").unwrap(), "Fuori non salvato\n");
+        let status = outer.git(&["status", "--porcelain"]);
+        assert_eq!(status, "A  fuori.tex\n M main.tex\n");
+    }
+
+    #[test]
+    fn leaves_out_folders_with_their_own_history() {
+        let project = Project::new();
+        project.write("altro/a.tex", "a\n");
+        project.open().run(&["init", "-q", "altro"]).unwrap();
+        let status = project.open().status().unwrap();
+        assert_eq!((status.changes.len(), status.separate), (2, vec!["altro/".to_owned()]));
+        project.save("Inizio");
+        project.write("main.tex", "Seconda\n");
+        let status = project.open().status().unwrap();
+        assert_eq!((status.changes.len(), status.separate), (1, vec!["altro/".to_owned()]));
+        project.save("Seconda");
+        assert!(!project.git(&["ls-files"]).contains("altro"));
+    }
+
+    #[test]
+    fn compares_word_by_word() {
+        for autocrlf in ["true", "false"] {
+            let project = Project::started();
+            project.git(&["config", "core.autocrlf", autocrlf]);
+            project.write("capitoli/metodo.tex", "Perché il \\textbf{lavoro} è così.\r\n");
+            let first = project.id("Inizio");
+            let changes = project.open().changes(&first, true).unwrap();
+            assert_eq!(changes.len(), 1, "{changes:?}");
+            let now = project.open().compare(&first, true, &changes[0]).unwrap();
+            let shown = |wanted: fn(&Piece) -> Option<&String>| -> String {
+                now.pieces.iter().filter_map(wanted).map(|s| s.trim()).collect::<Vec<_>>().join("|")
+            };
+            assert_eq!(shown(|p| if let Piece::Removed(t) = p { Some(t) } else { None }), "metodo", "{now:?}");
+            assert_eq!(shown(|p| if let Piece::Added(t) = p { Some(t) } else { None }), "\\textbf{lavoro}", "{now:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_space_of_a_removed_word() {
+        let project = Project::started();
+        project.write("main.tex", "Uno tre.\n");
+        let first = project.id("Inizio");
+        let change = Change { path: "main.tex".into(), old: None, kind: Kind::Modified };
+        let same = |text: &str| Piece::Same(text.into());
+        let pieces = project.open().compare(&first, true, &change).unwrap().pieces;
+        assert_eq!(pieces, [same("Uno"), Piece::Removed(" due".into()), same(" tre.\n")]);
+    }
+
+    #[test]
+    fn shows_what_each_version_changed() {
+        let project = Project::started();
+        let first = project.id("Inizio");
+        assert_eq!(project.open().changes(&first, false).unwrap().len(), 3);
+        fs::rename(project.root.join("main.tex"), project.root.join("articolo.tex")).unwrap();
+        fs::write(project.root.join("figura.png"), [0u8, 1, 2, 0]).unwrap();
+        project.save("Rinominato");
+        let id = project.id("Rinominato");
+        let changes = project.open().changes(&id, false).unwrap();
+        let renamed = Change { path: "articolo.tex".into(), old: Some("main.tex".into()), kind: Kind::Renamed };
+        assert!(changes.contains(&renamed), "{changes:?}");
+        let figure = changes.iter().find(|c| c.path == "figura.png").unwrap();
+        assert!(project.open().compare(&id, false, figure).unwrap().binary);
+
+        project.write("mai-salvato.tex", "x\n");
+        let now = project.open().changes(&id, true).unwrap();
+        assert_eq!(now, [Change { path: "mai-salvato.tex".into(), old: None, kind: Kind::Added }]);
+        let shown = project.open().compare(&id, true, &now[0]).unwrap();
+        assert_eq!(shown.pieces, [Piece::Added("x\n".into())]);
+        for id in ["--output=x", "HEAD", ""] {
+            assert!(project.open().changes(id, false).is_err());
+        }
+    }
+}
