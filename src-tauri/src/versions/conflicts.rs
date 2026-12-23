@@ -184,7 +184,12 @@ fn choices(sections: &[Part]) -> Vec<Choice> {
 impl Repository<'_> {
     /// The files of the two versions together, or what the user has to decide first.
     pub(super) fn combine(&self, theirs: &str, picks: &[Picks]) -> Result<Result<String, Vec<Conflict>>, Error> {
-        let output = self.output(&["merge-tree", "--write-tree", "-z", "--no-messages", "HEAD", theirs], None)?;
+        // A new file stays in the folder where its author put it, even if the others renamed that folder.
+        let names = "merge.directoryRenames=false";
+        // From the top: elsewhere the paths would be relative to the open folder.
+        let top = self.top()?;
+        let args = ["-C", &top, "-c", names, "merge-tree", "--write-tree", "-z", "--no-messages", "HEAD", theirs];
+        let output = self.output(&args, None)?;
         let mut lines = parts(&output.stdout).into_iter();
         let tree = lines.next().unwrap_or_default();
         match output.status.code() {
@@ -213,7 +218,9 @@ impl Repository<'_> {
             return Err(Error::GitRefused);
         }
         let (mut conflicts, mut decided) = (Vec::new(), Vec::new());
-        for clash in clashes {
+        for mut clash in clashes {
+            clash.mine = self.own(clash.mine, "HEAD", &clash.path)?;
+            clash.theirs = self.own(clash.theirs, theirs, &clash.path)?;
             let path = self.inside(clash.path.clone());
             let chosen = picks.iter().find(|p| p.path == path).map_or(&[][..], |p| &p.picks);
             match self.decide(&clash, chosen)? {
@@ -230,11 +237,30 @@ impl Repository<'_> {
         if conflicts.is_empty() { self.write(&tree, &decided).map(Ok) } else { Ok(Err(conflicts)) }
     }
 
+    /// The file as it is in that version. After some renames Git gives its own attempt instead, with
+    /// conflict marks in the text.
+    fn own(&self, side: Option<Side>, version: &str, path: &str) -> Result<Option<Side>, Error> {
+        let marked = |text: String| text.lines().any(|line| line.starts_with("<<<<<<<"));
+        if !self.text_of(&side)?.is_some_and(marked) {
+            return Ok(side);
+        }
+        let real = text(&self.run(&["ls-tree", "--full-tree", "-z", version, "--", path])?);
+        let fields: Vec<_> = real.split([' ', '\t']).collect();
+        Ok(match fields[..] {
+            [mode, "blob", id, ..] => Some(Side { mode: mode.into(), id: id.into() }),
+            _ => side,
+        })
+    }
+
     /// What the file becomes, or the choices that are missing.
     fn decide(&self, clash: &Clash, picks: &[Pick]) -> Result<Result<Option<Side>, Vec<Choice>>, Error> {
         let copy = |side: &Option<Side>| side.as_ref().map(|s| Side { mode: s.mode.clone(), id: s.id.clone() });
-        if clash.mine.is_none() && clash.theirs.is_none() {
-            return Ok(Ok(None));
+        match (&clash.base, &clash.mine, &clash.theirs) {
+            (_, None, None) => return Ok(Ok(None)),
+            // Nobody deleted this file: for example, both gave another name to the same one.
+            (None, Some(_), None) => return Ok(Ok(copy(&clash.mine))),
+            (None, None, Some(_)) => return Ok(Ok(copy(&clash.theirs))),
+            _ => {}
         }
         let Some((sections, returns)) = self.sentences(clash)? else {
             return Ok(match picks {

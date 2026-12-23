@@ -234,10 +234,13 @@ impl Repository<'_> {
         Ok(true)
     }
 
-    /// Git counts these paths from the top of the repository.
+    /// Git counts these paths from the top of the repository. Two different files never get the same name.
     pub(super) fn inside(&self, path: String) -> String {
         let prefix = self.prefix.as_deref().unwrap_or_default();
-        path.strip_prefix(prefix).map(str::to_owned).unwrap_or(path)
+        match path.strip_prefix(prefix) {
+            Some(rest) => rest.to_owned(),
+            None => "../".repeat(prefix.matches('/').count()) + &path,
+        }
     }
 
     pub(super) fn top(&self) -> Result<String, Error> {
@@ -465,6 +468,59 @@ mod tests {
     }
 
     #[test]
+    fn renames_never_lose_text_nor_leave_marks() {
+        let (anna, marco) = pair();
+        let long = |changed: &str| (1..20).map(|n| format!("Riga {n}{}\n", if n == 5 { changed } else { "" })).collect();
+        let text: String = long("");
+        anna.write("ren.tex", &text);
+        anna.write("capitoli/due.tex", &text.replace("Riga", "Altra"));
+        sync(&anna);
+        sync(&marco);
+        let rename = |project: &Project, from: &str, to: &str| {
+            fs::rename(project.root.join(from), project.root.join(to)).unwrap();
+        };
+        rename(&anna, "capitoli", "sezioni");
+        rename(&anna, "ren.tex", "anna.tex");
+        anna.write("anna.tex", &long(" di Anna"));
+        sync(&anna);
+        marco.write("capitoli/nuovo.tex", "Nuovo.\n");
+        rename(&marco, "ren.tex", "marco.tex");
+        marco.write("marco.tex", &long(" di Marco"));
+        let done = sync(&marco);
+        assert_eq!((done.sent, done.problem, done.conflicts), (true, None, vec![]));
+        assert_eq!(marco.read("capitoli/nuovo.tex").unwrap(), "Nuovo.\n");
+        assert!(marco.read("sezioni/due.tex").is_some() && marco.read("ren.tex").is_none());
+        assert_eq!(marco.read("anna.tex").unwrap(), long(" di Anna"));
+        assert_eq!(marco.read("marco.tex").unwrap(), long(" di Marco"));
+    }
+
+    #[test]
+    fn tells_apart_files_with_the_same_name_in_a_larger_project() {
+        let (anna, marco) = pair();
+        for path in ["metodo.tex", "capitoli/metodo.tex"] {
+            anna.write(path, "Prima.\n");
+        }
+        sync(&anna);
+        sync(&marco);
+        for (project, text) in [(&anna, "Di Anna.\n"), (&marco, "Di Marco.\n")] {
+            for path in ["metodo.tex", "capitoli/metodo.tex"] {
+                project.write(path, text);
+            }
+        }
+        sync(&anna);
+        marco.save("Di Marco");
+        let inner = marco.inner("capitoli");
+        let asked = sync(&inner);
+        let picks = serde_json::json!([
+            { "path": "../metodo.tex", "picks": ["theirs"] },
+            { "path": "metodo.tex", "picks": ["mine"] },
+        ]);
+        assert!(choose(&inner, &asked, picks).sent);
+        assert_eq!(marco.read("metodo.tex").unwrap(), "Di Anna.\n");
+        assert_eq!(inner.read("metodo.tex").unwrap(), "Di Marco.\n");
+    }
+
+    #[test]
     fn asks_about_whole_files_when_there_are_no_sentences_to_choose() {
         let (anna, marco) = pair();
         for name in ["figura.png", "tolto da anna.tex", "tolto da marco.tex"] {
@@ -521,7 +577,7 @@ mod tests {
         sync(&anna);
         marco.write("main.tex", "Non salvato.\n");
         let inner = marco.inner("capitoli");
-        assert_eq!(sync(&inner).in_the_way, ["main.tex"]);
+        assert_eq!(sync(&inner).in_the_way, ["../main.tex"]);
         assert_eq!(inner.read("metodo.tex").unwrap(), "Perché il metodo è così.\n");
         marco.git(&["restore", "main.tex"]);
         let done = sync(&inner);

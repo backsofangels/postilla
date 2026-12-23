@@ -87,7 +87,7 @@ export class Sync {
     };
     await busy(this.#dialog, work, $("sync-content"));
     if (result?.saved) $("sync-fields").hidden = true;
-    this.#say(failure || (result ? report(result) : ""), !!failure || (!!result && !finished(result)));
+    this.#say(failure || (result ? report(result, !!resolution) : ""), !!failure || (!!result && !finished(result)));
     $("sync-close").focus();
     if (result?.between && !failure) {
       const [mine, theirs] = result.between;
@@ -108,7 +108,8 @@ const finished = ({ conflicts, inTheWay, problem }: Synced) => !conflicts.length
 const names = (files: string[]) =>
   files.slice(0, LISTED).join(", ") + (files.length > LISTED ? ` ${t("save.others", { n: String(files.length - LISTED) })}` : "");
 
-function report(result: Synced) {
+/** `chosen`: the user has just decided about the texts, so those choices are in a version too. */
+function report(result: Synced, chosen: boolean) {
   const { saved, received, sent, conflicts, inTheWay, problem } = result;
   const parts: string[] = [];
   if (received.length) parts.push(t("sync.received", { files: names(received) }));
@@ -117,6 +118,6 @@ function report(result: Synced) {
   if (inTheWay.length) parts.push(t("sync.inTheWay", { files: names(inTheWay) }));
   if (problem) parts.push(explain(problem));
   if (finished(result)) return parts.join(" ") || t("sync.same");
-  if (saved) parts.push(t("sync.savedHere"));
+  if (saved || chosen) parts.push(t("sync.savedHere"));
   return parts.join(" ");
 }
