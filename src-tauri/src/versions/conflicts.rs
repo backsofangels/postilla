@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{MAX_TEXT, Repository, parts, refusal, text};
+use crate::comments;
 use crate::project::Error;
 
 /// Long enough not to be a line of the user's: people draw shorter ones in comments.
@@ -260,6 +261,10 @@ impl Repository<'_> {
             // Nobody deleted this file: for example, both gave another name to the same one.
             (None, Some(_), None) => return Ok(Ok(copy(&clash.mine))),
             (None, None, Some(_)) => return Ok(Ok(copy(&clash.theirs))),
+            // Only the name of the commented file changes in a comment, and its text would mean nothing here.
+            (_, mine, theirs) if comments::is_message(&clash.path) => {
+                return Ok(Ok(copy(if mine.is_some() { mine } else { theirs })));
+            }
             _ => {}
         }
         let Some((sections, returns)) = self.sentences(clash)? else {

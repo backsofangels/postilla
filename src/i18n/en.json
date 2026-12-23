@@ -194,5 +194,22 @@
   "conflicts.myFile": "Keep your file",
   "conflicts.myDeletion": "Delete the file, as you did",
   "conflicts.theirFile": "Keep the file by {who}",
-  "conflicts.theirDeletion": "Delete the file, as {who} did"
+  "conflicts.theirDeletion": "Delete the file, as {who} did",
+  "comments.title": "Comments",
+  "comments.comment": "Comment",
+  "comments.write": "Write a comment",
+  "comments.cancel": "Cancel",
+  "comments.answer": "Answer {who}",
+  "comments.send": "Answer",
+  "comments.resolve": "Resolve",
+  "comments.reopen": "Reopen",
+  "comments.resolved": "Resolved comments: {n}",
+  "comments.changed": "The text of this comment has changed. It was:",
+  "comments.lost": "The text of this comment is gone. It was:",
+  "comments.fileGone": "This comment is about {file}, which is gone. The text was:",
+  "comments.unread": "Some comments cannot be read: {files}.",
+  "save.comments": "New or changed comments: {n}",
+  "comments.unsentQuestion": "You wrote a comment but did not send it. If you go on, its text is lost.",
+  "comments.unsentLeave": "Go on without sending it",
+  "comments.unsentStay": "Back to the comment"
 }

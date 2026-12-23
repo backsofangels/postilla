@@ -194,5 +194,22 @@
   "conflicts.myFile": "Tieni il tuo file",
   "conflicts.myDeletion": "Elimina il file, come hai fatto tu",
   "conflicts.theirFile": "Tieni il file di {who}",
-  "conflicts.theirDeletion": "Elimina il file, come ha fatto {who}"
+  "conflicts.theirDeletion": "Elimina il file, come ha fatto {who}",
+  "comments.title": "Commenti",
+  "comments.comment": "Commenta",
+  "comments.write": "Scrivi un commento",
+  "comments.cancel": "Annulla",
+  "comments.answer": "Rispondi a {who}",
+  "comments.send": "Rispondi",
+  "comments.resolve": "Risolvi",
+  "comments.reopen": "Riapri",
+  "comments.resolved": "Commenti risolti: {n}",
+  "comments.changed": "Il testo commentato è cambiato. Prima era:",
+  "comments.lost": "Il testo commentato non c'è più. Era:",
+  "comments.fileGone": "Il commento riguarda {file}, che non c'è più. Il testo era:",
+  "comments.unread": "Alcuni commenti non si possono leggere: {files}.",
+  "save.comments": "Commenti nuovi o cambiati: {n}",
+  "comments.unsentQuestion": "Hai scritto un commento ma non lo hai inviato. Se continui, il suo testo va perso.",
+  "comments.unsentLeave": "Continua senza inviarlo",
+  "comments.unsentStay": "Torna al commento"
 }

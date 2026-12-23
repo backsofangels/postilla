@@ -1,3 +1,4 @@
+mod comments;
 mod compile;
 mod files;
 mod project;
@@ -9,6 +10,7 @@ mod versions;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use comments::{Comments, Message};
 use compile::{Compiler, Outcome};
 use project::{Entry, Error};
 use search::{Found, LastReplacement, Replaced};
@@ -68,7 +70,30 @@ fn create_item(root: State<Root>, folder: &str, name: &str, is_folder: bool) -> 
 
 #[tauri::command(async)]
 fn rename_item(root: State<Root>, path: &str, name: &str) -> Result<String, Error> {
-    files::rename(&root.get()?, path, name)
+    let root = root.get()?;
+    let renamed = files::rename(&root, path, name)?;
+    // The file has its new name in any case. A comment left behind is still shown, as one without its file.
+    if let Err(error) = comments::follow(&root, path, &renamed) {
+        eprintln!("comments: {error:?}");
+    }
+    Ok(renamed)
+}
+
+#[tauri::command(async)]
+fn list_comments(root: State<Root>) -> Result<Comments, Error> {
+    comments::list(&root.get()?)
+}
+
+#[tauri::command(async)]
+fn add_comment(
+    root: State<Root>,
+    versions: State<Versions>,
+    message: Message,
+    author: Option<Author>,
+) -> Result<(), Error> {
+    let root = root.get()?;
+    let name = versions.open(&root)?.author_name(author)?;
+    comments::add(&root, message, name)
 }
 
 #[tauri::command(async)]
@@ -237,6 +262,8 @@ pub fn run() {
             create_item,
             rename_item,
             remove_item,
+            list_comments,
+            add_comment,
             add_files,
             search_project,
             replace_in_project,

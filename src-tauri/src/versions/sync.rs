@@ -345,6 +345,7 @@ impl Repository<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::Project;
+    use crate::comments;
     use super::*;
     use std::time::Duration;
 
@@ -473,11 +474,15 @@ mod tests {
         let long = |changed: &str| (1..20).map(|n| format!("Riga {n}{}\n", if n == 5 { changed } else { "" })).collect();
         let text: String = long("");
         anna.write("ren.tex", &text);
+        let place = serde_json::json!({ "file": "ren.tex", "before": "", "quote": "Riga 5", "after": "" });
+        let comment = serde_json::json!({ "place": place, "text": "Perché?", "date": "2026-12-24T10:00:00Z" });
+        comments::add(&anna.root, serde_json::from_value(comment).unwrap(), "Anna".into()).unwrap();
         anna.write("capitoli/due.tex", &text.replace("Riga", "Altra"));
         sync(&anna);
         sync(&marco);
         let rename = |project: &Project, from: &str, to: &str| {
             fs::rename(project.root.join(from), project.root.join(to)).unwrap();
+            comments::follow(&project.root, from, to).unwrap();
         };
         rename(&anna, "capitoli", "sezioni");
         rename(&anna, "ren.tex", "anna.tex");
@@ -492,6 +497,8 @@ mod tests {
         assert!(marco.read("sezioni/due.tex").is_some() && marco.read("ren.tex").is_none());
         assert_eq!(marco.read("anna.tex").unwrap(), long(" di Anna"));
         assert_eq!(marco.read("marco.tex").unwrap(), long(" di Marco"));
+        let found = serde_json::to_value(comments::list(&marco.root).unwrap()).unwrap();
+        assert_eq!((&found["unread"], &found["messages"][0]["place"]["file"]), (&serde_json::json!([]), &"marco.tex".into()));
     }
 
     #[test]

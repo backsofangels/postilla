@@ -39,6 +39,7 @@ export function createState(
   path: string,
   text: string,
   onChange: (text: () => string) => void,
+  extra: Extension = [],
   latexOnly: Extension = [],
 ): EditorState {
   const { extension, join } = lineEndings(text);
@@ -53,6 +54,7 @@ export function createState(
       bracketMatching(),
       highlightActiveLine(),
       find,
+      extra,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": t("editor.label", { file: path }) }),
