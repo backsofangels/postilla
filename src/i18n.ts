@@ -7,7 +7,7 @@ export const language = navigator.language.startsWith("it") ? "it" : "en";
 const strings: Record<Key, string> = language === "it" ? it : en;
 
 export function t(key: Key, values: Record<string, string> = {}): string {
-  return strings[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  return strings[key].replace(/\{(\w+)\}/g, (whole, name) => values[name] ?? whole);
 }
 
 /** Turns an error code from Rust into a sentence. */

@@ -1,10 +1,13 @@
+mod compile;
 mod project;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use compile::{Compiler, Outcome};
 use project::{Entry, Error};
-use tauri::{State, WebviewWindow};
+use tauri::ipc::Response;
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 /// The open project folder. Only the folder dialog can change it, so the web
@@ -57,18 +60,55 @@ fn confirm(window: WebviewWindow, question: String, yes: String, no: String) -> 
     window.dialog().message(question).title("Postilla").buttons(buttons).parent(&window).blocking_show()
 }
 
+#[tauri::command(async)]
+fn main_file(root: State<Root>, path: &str, shown: &str) -> Result<String, Error> {
+    Compiler::main_file(&root.get()?, path, shown)
+}
+
+#[tauri::command(async)]
+fn compile(
+    app: AppHandle,
+    root: State<Root>,
+    compiler: State<Compiler>,
+    path: &str,
+    shown: &str,
+) -> Result<Outcome, Error> {
+    let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
+    compiler.compile(&root.get()?, path, shown, &cache)
+}
+
+#[tauri::command(async)]
+fn read_pdf(compiler: State<Compiler>) -> Result<Response, Error> {
+    compiler.read_pdf().map(Response::new)
+}
+
+#[tauri::command(async)]
+fn stop_compile(compiler: State<Compiler>) {
+    compiler.stop();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Root::default())
+        .manage(Compiler::default())
         .invoke_handler(tauri::generate_handler![
             open_folder,
             list_folder,
             read_file,
             save_file,
             save_copy,
-            confirm
+            confirm,
+            main_file,
+            compile,
+            read_pdf,
+            stop_compile
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Postilla");
+        .build(tauri::generate_context!())
+        .expect("error while starting Postilla")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<Compiler>().stop();
+            }
+        });
 }

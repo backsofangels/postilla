@@ -36,6 +36,17 @@
         <p id="hint" data-t="editor.hint"></p>
         <div id="editor" hidden></div>
       </main>
+      <section data-t-label="pdf.title">
+        <div class="bar">
+          <span id="pdf-status" role="status"></span>
+          <button id="pdf-stop" data-t="pdf.stop" hidden></button>
+          <button id="pdf-compile" data-t="pdf.compile" title="Ctrl+Enter"></button>
+        </div>
+        <ul id="pdf-problems" hidden></ul>
+        <div class="pages">
+          <div id="pdf-pages" tabindex="0"><div class="pdfViewer"></div></div>
+        </div>
+      </section>
     </div>
   </body>
 </html>

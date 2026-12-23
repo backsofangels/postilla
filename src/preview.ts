@@ -1,0 +1,167 @@
+import { invoke } from "@tauri-apps/api/core";
+import { explain, t } from "./i18n";
+import { PdfView } from "./pdf";
+import { findProblems, type Problem } from "./problems";
+
+interface Outcome {
+  main: string;
+  ok: boolean;
+  pdf: boolean;
+  missing_tool: string | null;
+  log: string;
+}
+
+const $ = (id: string) => document.getElementById(id)!;
+
+/** After this the user may think that nothing is happening. */
+const LONG = 8000;
+
+/** The PDF next to the text: compiles, shows the result and explains the errors. */
+export class Preview {
+  #pdf = new PdfView($("pdf-pages") as HTMLDivElement);
+  /** The document in view, and whether its PDF came from a run without errors. */
+  #main = "";
+  #shown: "none" | "partial" | "good" = "none";
+  #path = "";
+  #running = false;
+  #again = false;
+  /** Changes with the project, so that late results of the old one are ignored. */
+  #project = 0;
+
+  constructor(private openAt: (path: string, line: number) => void) {
+    $("pdf-stop").onclick = () => {
+      this.#again = false;
+      invoke("stop_compile");
+    };
+    this.#showEmpty();
+  }
+
+  /** Compiles only if `path` belongs to another document than the one in view. */
+  async follow(path: string) {
+    const project = this.#project;
+    try {
+      const main = await invoke<string>("main_file", { path, shown: this.#main });
+      if (project === this.#project && main !== this.#main) await this.compile(path);
+    } catch (error) {
+      if (project === this.#project && this.#shown === "none" && !this.#running) this.#say(explain(error));
+    }
+  }
+
+  /** One run at a time. Requests during a run become a single new run at the end. */
+  async compile(path: string) {
+    this.#path = path;
+    this.#again = true;
+    if (this.#running) return;
+    this.#running = true;
+    while (this.#again) {
+      this.#again = false;
+      await this.#run();
+    }
+    this.#running = false;
+  }
+
+  reset() {
+    this.#project++;
+    this.#again = false;
+    if (this.#running) invoke("stop_compile");
+    this.#main = "";
+    this.#shown = "none";
+    this.#pdf.clear();
+    this.#showEmpty();
+  }
+
+  async #run() {
+    const project = this.#project;
+    this.#say(t("pdf.running"));
+    $("pdf-stop").hidden = false;
+    const long = setTimeout(() => {
+      if (project === this.#project) this.#say(t("pdf.runningLong"));
+    }, LONG);
+    try {
+      const outcome = await invoke<Outcome>("compile", { path: this.#path, shown: this.#main });
+      if (project === this.#project) await this.#showOutcome(outcome, project);
+    } catch (error) {
+      if (project !== this.#project) return;
+      this.#say(error === "stopped" ? t("pdf.stopped") : explain(error));
+    } finally {
+      clearTimeout(long);
+      $("pdf-stop").hidden = true;
+    }
+  }
+
+  async #showOutcome(outcome: Outcome, project: number) {
+    if (outcome.main !== this.#main) {
+      this.#main = outcome.main;
+      this.#shown = "none";
+      this.#pdf.clear();
+    }
+    // While the user is halfway through a command, the last good PDF is more useful than a broken one.
+    let unreadable = false;
+    if (outcome.ok || (outcome.pdf && this.#shown !== "good")) {
+      try {
+        const data = await invoke<ArrayBuffer>("read_pdf");
+        if (project !== this.#project) return;
+        await this.#pdf.show(data);
+        this.#shown = outcome.ok ? "good" : "partial";
+      } catch {
+        unreadable = true;
+      }
+      if (project !== this.#project) return;
+    }
+
+    const file = outcome.main;
+    if (outcome.ok) this.#say(unreadable ? t("pdf.unreadable") : t("pdf.done", { file }));
+    else {
+      const below = { none: "", partial: t("pdf.partial"), good: t("pdf.keptLast") }[this.#shown];
+      this.#say(`${t("pdf.failed", { file })}. ${below}`.trim());
+    }
+    this.#list(outcome);
+  }
+
+  #list({ ok, main, log, missing_tool }: Outcome) {
+    const items: HTMLElement[] = [];
+    if (missing_tool) items.push(this.#item(t("tex.missingTool", { name: missing_tool })));
+    const problems = findProblems(log);
+    // The folder of the document is where LaTeX counts its paths from.
+    const folder = main.slice(0, main.lastIndexOf("/") + 1);
+    for (const problem of problems) items.push(this.#problem(problem, folder));
+    if (!ok && !items.length) items.push(this.#item(t("tex.unknown")));
+    $("pdf-problems").replaceChildren(...items);
+    $("pdf-problems").hidden = !items.length;
+  }
+
+  #problem({ key, name, file, line, original, notice }: Problem, folder: string) {
+    const item = this.#item(t(key, { name }));
+    item.classList.toggle("notice", notice);
+    const detail = document.createElement("small");
+    detail.textContent = original;
+    item.append(detail);
+    if (file) {
+      // An absolute path is a file of LaTeX itself, which the user cannot correct.
+      const outside = /^(?:[A-Za-z]:)?\//.test(file);
+      const path = outside ? file : folder + file;
+      const place = document.createElement(outside ? "strong" : "button");
+      place.textContent = t("tex.at", { file: path, line: String(line) });
+      if (!outside) place.onclick = () => this.openAt(path, line);
+      item.prepend(place);
+    }
+    return item;
+  }
+
+  #item(text: string) {
+    const item = document.createElement("li");
+    const sentence = document.createElement("span");
+    sentence.textContent = text;
+    item.append(sentence);
+    return item;
+  }
+
+  #say(text: string) {
+    $("pdf-status").textContent = text;
+  }
+
+  #showEmpty() {
+    $("pdf-problems").hidden = true;
+    this.#say(t("pdf.empty"));
+  }
+}
