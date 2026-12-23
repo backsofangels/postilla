@@ -8,7 +8,8 @@ use std::process::{Output, Stdio};
 
 use serde::Serialize;
 
-use super::{Author, Repository, parts, refusal, text};
+use super::conflicts::{Conflict, Resolution};
+use super::{Author, Repository, check_id, parts, refusal, text};
 use crate::project::Error;
 
 /// Someone else can send a version between our reading and our sending.
@@ -30,8 +31,9 @@ pub struct Synced {
     saved: bool,
     received: Vec<String>,
     sent: bool,
-    /// Files changed on both sides in the same place.
-    conflicts: Vec<String>,
+    /// What both sides changed in the same sentence, and the two versions it comes from.
+    conflicts: Vec<Conflict>,
+    between: Option<[String; 2]>,
     /// Files on disk, in no version, that the received ones would replace.
     in_the_way: Vec<String>,
     problem: Option<Error>,
@@ -110,7 +112,13 @@ impl Repository<'_> {
     }
 
     /// `message` names the version with the user's changes, `joined` the one that unites them with the others.
-    pub fn sync(&self, message: &str, joined: &str, author: Option<Author>) -> Result<Synced, Error> {
+    pub fn sync(
+        &self,
+        message: &str,
+        joined: &str,
+        resolution: Option<Resolution>,
+        author: Option<Author>,
+    ) -> Result<Synced, Error> {
         self.network.start();
         let shared = self.shared()?;
         if author.is_some() {
@@ -128,18 +136,33 @@ impl Repository<'_> {
             // Git would refuse to replace files where only the line endings differ.
             self.run(&["add", "-u", "--", "."])?;
         }
-        match self.exchange(&shared, joined, &mut synced) {
+        let settled = resolution.map_or(Ok(true), |chosen| self.settle(&chosen, joined, &mut synced));
+        let result = match settled {
+            Ok(true) => self.exchange(&shared, joined, &mut synced),
+            other => other.map(|_| ()),
+        };
+        match result {
             Err(Error::NoAuthor) => return Err(Error::NoAuthor),
             result => synced.problem = result.err(),
         }
         Ok(synced)
     }
 
+    /// Joins the two versions as the user chose. If something changed since then, the choices do not count:
+    /// what follows asks again.
+    fn settle(&self, chosen: &Resolution, joined: &str, synced: &mut Synced) -> Result<bool, Error> {
+        check_id(&chosen.theirs)?;
+        if text(&self.run(&["rev-parse", "HEAD"])?).trim_end() != chosen.mine {
+            return Ok(true);
+        }
+        self.receive(&chosen.theirs, joined, Some(chosen), synced)
+    }
+
     fn exchange(&self, shared: &Shared, joined: &str, synced: &mut Synced) -> Result<(), Error> {
         for _ in 0..TRIES {
             let theirs = self.fetch(shared)?;
             if let Some(theirs) = &theirs
-                && !self.receive(theirs, joined, synced)?
+                && !self.receive(theirs, joined, None, synced)?
             {
                 return Ok(());
             }
@@ -177,7 +200,13 @@ impl Repository<'_> {
     }
 
     /// False if the two sides do not fit together. In that case no file has changed.
-    fn receive(&self, theirs: &str, joined: &str, synced: &mut Synced) -> Result<bool, Error> {
+    fn receive(
+        &self,
+        theirs: &str,
+        joined: &str,
+        chosen: Option<&Resolution>,
+        synced: &mut Synced,
+    ) -> Result<bool, Error> {
         let started = self.has_versions()?;
         if started && self.succeeds(&["merge-base", "--is-ancestor", theirs, "HEAD"])? {
             return Ok(true);
@@ -186,19 +215,14 @@ impl Repository<'_> {
             theirs.to_owned()
         } else {
             self.check_author(&None)?;
-            let args = ["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", "HEAD", theirs];
-            let output = self.output(&args, None)?;
-            let mut lines = parts(&output.stdout).into_iter();
-            let tree = lines.next().unwrap_or_default();
-            match output.status.code() {
-                Some(0) => self.join(&tree, theirs, joined)?,
-                Some(1) => {
-                    synced.conflicts = lines.map(|path| self.inside(path)).collect();
+            match self.combine(theirs, chosen.map_or(&[], |chosen| &chosen.picks))? {
+                Ok(tree) => self.join(&tree, theirs, joined)?,
+                Err(conflicts) => {
+                    let mine = text(&self.run(&["rev-parse", "HEAD"])?).trim_end().to_owned();
+                    synced.between = Some([mine, theirs.to_owned()]);
+                    synced.conflicts = conflicts;
                     return Ok(false);
                 }
-                Some(129) => return Err(Error::OldGit),
-                _ if text(&output.stderr).contains("unrelated histories") => return Err(Error::Unrelated),
-                _ => return Err(refusal(&output)),
             }
         };
         let received = self.difference_of_names(&next)?;
@@ -211,9 +235,13 @@ impl Repository<'_> {
     }
 
     /// Git counts these paths from the top of the repository.
-    fn inside(&self, path: String) -> String {
+    pub(super) fn inside(&self, path: String) -> String {
         let prefix = self.prefix.as_deref().unwrap_or_default();
         path.strip_prefix(prefix).map(str::to_owned).unwrap_or(path)
+    }
+
+    pub(super) fn top(&self) -> Result<String, Error> {
+        Ok(text(&self.run(&["rev-parse", "--show-toplevel"])?).trim_end().to_owned())
     }
 
     /// The version that follows both the user's last one and `theirs`.
@@ -256,7 +284,7 @@ impl Repository<'_> {
     /// Takes back an `advance` that stopped halfway, for example because of a file open elsewhere.
     /// Only what is exactly as in `next` goes back: anything else is not from there.
     fn go_back(&self, last: &str, next: &str) -> Result<(), Error> {
-        let top = text(&self.run(&["rev-parse", "--show-toplevel"])?).trim_end().to_owned();
+        let top = self.top()?;
         let changes = parts(&self.run(&["diff-tree", "-r", "-z", "--no-renames", last, next])?);
         for change in changes.chunks_exact(2) {
             let (fields, path) = (change[0].split(' ').collect::<Vec<_>>(), &change[1]);
@@ -324,6 +352,7 @@ mod tests {
     /// An empty shared project, Anna who has just sent hers, and Marco who has just received it.
     fn pair() -> (Project, Project) {
         let anna = Project::started();
+        anna.write(".git/anna", "");
         let shared = anna.outside("condiviso.git");
         anna.git(&["init", "-q", "--bare", "-b", "main", &shared]);
         anna.git(&["remote", "add", "origin", &shared]);
@@ -338,8 +367,8 @@ mod tests {
     }
 
     fn sync(project: &Project) -> Synced {
-        let name = if project.read("anna").is_some() { "anna" } else { "marco" };
-        project.open().sync("Modifiche", "Riuniti", author(name)).unwrap()
+        let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
+        project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
     }
 
     #[test]
@@ -374,12 +403,103 @@ mod tests {
         sync(&anna);
         marco.write("main.tex", "Uno di Marco.\n");
         let stopped = sync(&marco);
-        assert_eq!(stopped, Synced { saved: true, conflicts: vec!["main.tex".into()], ..Synced::default() });
+        assert_eq!((stopped.saved, stopped.sent, stopped.conflicts.len()), (true, false, 1));
         assert_eq!(marco.read("main.tex").unwrap(), "Uno di Marco.\n");
         assert_eq!(marco.read("capitoli/metodo.tex").unwrap(), "Perché il metodo è così.\n");
         assert_eq!(marco.messages()[0], "Modifiche");
         assert!(marco.clean() && marco.open().check_ready().is_ok());
-        assert_eq!(sync(&marco).conflicts, ["main.tex"]);
+        assert_eq!(sync(&marco).conflicts, stopped.conflicts);
+    }
+
+    /// Answers the questions of `synced`, one letter each.
+    fn choose(project: &Project, synced: &Synced, picks: serde_json::Value) -> Synced {
+        let [mine, theirs] = synced.between.clone().unwrap();
+        let resolution = serde_json::json!({ "mine": mine, "theirs": theirs, "picks": picks });
+        let resolution = Some(serde_json::from_value(resolution).unwrap());
+        project.open().sync("Modifiche", "Riuniti", resolution, None).unwrap()
+    }
+
+    #[test]
+    fn asks_only_about_the_sentence_that_both_changed() {
+        let (anna, marco) = pair();
+        let article = "\\section{Introduzione}\nLe reti sono comuni. La batteria dipende da vari fattori. Vedi Fig. 3. Fine.\n\nAltro.\n";
+        anna.write("main.tex", article);
+        sync(&anna);
+        sync(&marco);
+        // Two sentences side by side: nothing to ask.
+        anna.write("main.tex", &article.replace("Le reti sono", "Le reti di sensori sono"));
+        sync(&anna);
+        marco.write("main.tex", &article.replace("vari fattori", "molti fattori"));
+        assert_eq!(sync(&marco).conflicts, []);
+        let article = "\\section{Introduzione}\nLe reti di sensori sono comuni. La batteria dipende da molti fattori. Vedi Fig. 3. Fine.\n\nAltro.\n";
+        assert_eq!(marco.read("main.tex").unwrap(), article);
+        sync(&anna);
+
+        anna.write("main.tex", &article.replace("dipende da molti fattori", "dura poco").replace("Altro", "Di Anna"));
+        sync(&anna);
+        marco.write("main.tex", &article.replace("molti fattori", "due fattori").replace("Altro", "Di Marco"));
+        let asked = sync(&marco);
+        let json = serde_json::to_value(&asked.conflicts).unwrap();
+        assert_eq!(json[0]["who"], "anna");
+        assert_eq!(json[0]["choices"][0], serde_json::json!({
+            "section": "Introduzione",
+            "before": "\\section{Introduzione}\nLe reti di sensori sono comuni. ",
+            "mine": "La batteria dipende da due fattori. ",
+            "theirs": "La batteria dura poco. ",
+            "after": "Vedi Fig. 3. Fine.",
+        }));
+
+        // Anna goes on in the meantime: the choices still count.
+        anna.write("capitoli/metodo.tex", "Nuovo metodo.\n");
+        sync(&anna);
+        let done = choose(&marco, &asked, serde_json::json!([{ "path": "main.tex", "picks": ["both", "theirs"] }]));
+        assert_eq!((done.sent, done.problem, done.conflicts), (true, None, vec![]));
+        let expected = article
+            .replace("La batteria dipende da molti fattori.", "La batteria dipende da due fattori. La batteria dura poco.")
+            .replace("Altro", "Di Anna");
+        assert_eq!(marco.read("main.tex").unwrap(), expected);
+        assert_eq!(marco.read("capitoli/metodo.tex").unwrap(), "Nuovo metodo.\n");
+        assert!(marco.clean() && !marco.root.join(".git/postilla").exists());
+        sync(&anna);
+        assert_eq!(anna.read("main.tex").unwrap(), expected);
+    }
+
+    #[test]
+    fn asks_about_whole_files_when_there_are_no_sentences_to_choose() {
+        let (anna, marco) = pair();
+        for name in ["figura.png", "tolto da anna.tex", "tolto da marco.tex"] {
+            anna.write(name, &format!("\0 {name}\nuno\ndue\ntre\n"));
+        }
+        sync(&anna);
+        sync(&marco);
+        anna.write("figura.png", "\0anna");
+        fs::remove_file(anna.root.join("tolto da anna.tex")).unwrap();
+        anna.write("tolto da marco.tex", "Di Anna.\n");
+        sync(&anna);
+        marco.write("figura.png", "\0marco");
+        marco.write("tolto da anna.tex", "Di Marco.\n");
+        fs::remove_file(marco.root.join("tolto da marco.tex")).unwrap();
+        let asked = sync(&marco);
+        let json = serde_json::to_value(&asked.conflicts).unwrap();
+        let sides: Vec<_> = json.as_array().unwrap().iter().map(|c| (&c["path"], &c["mine"], &c["theirs"])).collect();
+        let (yes, no) = (serde_json::json!(true), serde_json::json!(false));
+        let names = ["figura.png", "tolto da anna.tex", "tolto da marco.tex"].map(|name| serde_json::json!(name));
+        assert_eq!(sides, [(&names[0], &yes, &yes), (&names[1], &yes, &no), (&names[2], &no, &yes)]);
+
+        // An incomplete answer changes nothing and asks again.
+        let some = serde_json::json!([{ "path": "figura.png", "picks": ["theirs"] }]);
+        assert_eq!(choose(&marco, &asked, some).conflicts.len(), 2);
+        assert_eq!(marco.read("figura.png").unwrap(), "\0marco");
+
+        let all = serde_json::json!([
+            { "path": "figura.png", "picks": ["theirs"] },
+            { "path": "tolto da anna.tex", "picks": ["mine"] },
+            { "path": "tolto da marco.tex", "picks": ["mine"] },
+        ]);
+        assert!(choose(&marco, &asked, all).sent);
+        assert_eq!(marco.read("figura.png").unwrap(), "\0anna");
+        assert_eq!(marco.read("tolto da anna.tex").unwrap(), "Di Marco.\n");
+        assert!(marco.read("tolto da marco.tex").is_none() && marco.clean());
     }
 
     #[test]

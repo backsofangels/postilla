@@ -425,7 +425,8 @@ dialog p:empty {
   overflow-wrap: anywhere;
 }
 
-#history {
+#history,
+#conflicts {
   width: 100%;
   max-width: none;
   height: 100%;
@@ -440,6 +441,10 @@ dialog p:empty {
 
 #history header {
   grid-column: 1 / -1;
+}
+
+#history header,
+#conflicts header {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -448,7 +453,8 @@ dialog p:empty {
   border-bottom: 1px solid var(--line);
 }
 
-#history h1 {
+#history h1,
+#conflicts h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -733,4 +739,93 @@ mark,
 .cm-editor .cm-completionInfo {
   padding: 8px 10px;
   line-height: 1.4;
+}
+
+#conflicts[open] {
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+}
+
+#conflicts-count {
+  flex: 1;
+  color: var(--muted);
+  text-align: right;
+}
+
+#conflicts main {
+  overflow: auto;
+  padding: 24px 40px;
+}
+
+#conflicts main > p,
+#conflicts section {
+  max-width: 960px;
+  margin: 0 auto 24px;
+}
+
+#conflicts h2 {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+#conflicts h3 {
+  margin: 16px 0 8px;
+}
+
+#conflicts fieldset {
+  margin: 0 0 16px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+/* Inside the card, not on its border. */
+#conflicts legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0;
+}
+
+.cards {
+  clear: both;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.cards label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.cards label:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.cards label:hover {
+  border-color: var(--muted);
+}
+
+.cards label:has(:checked) {
+  background: var(--selected);
+  border-color: var(--blue);
+}
+
+.cards strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#conflicts .text {
+  font: 13px/1.75 "IBM Plex Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

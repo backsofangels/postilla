@@ -16,7 +16,7 @@ use symbols::Symbols;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-use versions::{Author, Change, Comparison, Status, Synced, Version, Versions};
+use versions::{Author, Change, Comparison, Resolution, Status, Synced, Version, Versions};
 
 /// The open project folder. Only the folder dialog can change it, so the web
 /// side cannot reach files the user did not choose.
@@ -210,9 +210,10 @@ fn sync(
     versions: State<Versions>,
     message: &str,
     joined: &str,
+    resolution: Option<Resolution>,
     author: Option<Author>,
 ) -> Result<Synced, Error> {
-    versions.open(&root.get()?)?.sync(message, joined, author)
+    versions.open(&root.get()?)?.sync(message, joined, resolution, author)
 }
 
 #[tauri::command(async)]

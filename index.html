@@ -178,6 +178,19 @@
       <button id="sync-stop" data-t="sync.stop" hidden></button>
     </dialog>
 
+    <dialog id="conflicts" aria-labelledby="conflicts-title">
+      <header>
+        <button data-close data-t="conflicts.later"></button>
+        <h1 id="conflicts-title" data-t="conflicts.title"></h1>
+        <span id="conflicts-count" role="status"></span>
+        <button id="conflicts-confirm" class="primary" data-t="conflicts.confirm"></button>
+      </header>
+      <main>
+        <p data-t="conflicts.explain"></p>
+        <div id="conflicts-list"></div>
+      </main>
+    </dialog>
+
     <dialog id="author" class="panel" aria-labelledby="author-title">
       <div class="heading">
         <h2 id="author-title" data-t="author.title"></h2>

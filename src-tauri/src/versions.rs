@@ -1,6 +1,7 @@
 //! Versions of the project, kept in a normal Git repository by the Git installed on the computer.
 //! Nothing here rewrites history: going back to a version adds a new one.
 
+mod conflicts;
 mod sync;
 
 use std::collections::HashSet;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
+pub use conflicts::Resolution;
 pub use sync::Synced;
 
 const PAGE: usize = 100;
@@ -177,7 +179,11 @@ impl Repository<'_> {
     }
 
     fn output(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, Error> {
-        let mut child = quiet(&mut self.command(args)).spawn()?;
+        Self::finish(self.command(args), input)
+    }
+
+    fn finish(mut command: Command, input: Option<&[u8]>) -> Result<Output, Error> {
+        let mut child = quiet(&mut command).spawn()?;
         // Git reads all of this before it answers, so writing first cannot block.
         if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
             let _ = stdin.write_all(input);

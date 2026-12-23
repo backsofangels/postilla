@@ -14,7 +14,8 @@ Il progetto resta un normale repository Git: nessun formato proprietario e nessu
 - **Suggerimenti.** Mentre si scrive propone comandi, ambienti, riferimenti, file e citazioni, che si trovano anche per autore o titolo.
 - **PDF.** Compila sul computer dopo ogni salvataggio e mostra il PDF accanto al testo. Gli errori di LaTeX sono spiegati in parole semplici, con file e riga.
 - **Versioni.** Salva una versione con un nome, confronta le versioni parola per parola e torna a una versione precedente. Tornare indietro aggiunge una versione nuova: la storia non viene mai riscritta.
-- **Sincronizzazione.** Riceve le modifiche dei collaboratori e invia le proprie, con gli accessi Git già presenti sul computer. Se due persone hanno cambiato lo stesso testo, si ferma senza toccare i file.
+- **Sincronizzazione.** Riceve le modifiche dei collaboratori e invia le proprie, con gli accessi Git già presenti sul computer. Unisce i testi frase per frase.
+- **Scelta del testo.** Se due persone hanno cambiato la stessa frase, mostra le due versioni e un'anteprima del risultato. Fino alla conferma i file non cambiano, e si può decidere più tardi.
 - **Lingue.** Interfaccia in italiano e in inglese.
 
 ## Che cosa serve
@@ -72,7 +73,7 @@ cargo test -- --include-ignored
 
 ## Prossimi passi
 
-Vengono ora la scelta del testo nei conflitti, i commenti a margine e le varianti.
+Vengono ora i commenti a margine e le varianti.
 
 ## Contribuire
 
