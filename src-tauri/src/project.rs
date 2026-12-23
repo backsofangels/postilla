@@ -1,7 +1,7 @@
 //! Reads and writes the files of the open project, without ever losing text.
 
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -23,6 +23,10 @@ pub enum Error {
     NoMain,
     NoEngine,
     Stopped,
+    BadName,
+    Exists,
+    InUse,
+    NoTrash,
     NoGit,
     GitBusy,
     GitOwner,
@@ -30,6 +34,14 @@ pub enum Error {
     GitLocked,
     NoAuthor,
     NoChanges,
+    NoShared,
+    NoCounterpart,
+    NoAccess,
+    Offline,
+    NotSent,
+    PushRefused,
+    Unrelated,
+    OldGit,
     Io,
 }
 
@@ -37,6 +49,9 @@ impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         match e.kind() {
             io::ErrorKind::NotFound => Error::Missing,
+            io::ErrorKind::AlreadyExists => Error::Exists,
+            // Windows says "sharing violation" or "lock violation" for a file open elsewhere.
+            _ if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => Error::InUse,
             _ => Error::Io,
         }
     }
@@ -54,6 +69,24 @@ pub struct Entry {
 pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, Error> {
     let full = root.join(path).canonicalize()?;
     if full.starts_with(root) { Ok(full) } else { Err(Error::Outside) }
+}
+
+/// Relative to the project, always with `/`.
+pub fn relative(root: &Path, file: &Path) -> Result<String, Error> {
+    let path = file.strip_prefix(root).map_err(|_| Error::Outside)?;
+    Ok(path.to_string_lossy().replace('\\', "/"))
+}
+
+/// Every file below `folder`, except in hidden folders.
+pub fn walk(folder: &Path, visit: &mut impl FnMut(&Path)) {
+    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let Ok(kind) = item.file_type() else { continue };
+        if kind.is_file() {
+            visit(&item.path());
+        } else if kind.is_dir() && !item.file_name().to_string_lossy().starts_with('.') {
+            walk(&item.path(), visit);
+        }
+    }
 }
 
 /// One level only, folders first. Hidden entries such as `.git` are left out.
@@ -113,22 +146,23 @@ pub fn save_copy(root: &Path, path: &str, text: &str) -> Result<String, Error> {
     // Not a split on `/`: on Windows `\` and drive letters also lead to other folders.
     let folder = Path::new(path).parent().and_then(Path::to_str).ok_or(Error::Outside)?;
     let name = Path::new(path).file_name().and_then(OsStr::to_str).ok_or(Error::Outside)?;
-    let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) => (stem, format!(".{extension}")),
-        None => (name, String::new()),
-    };
     let parent = resolve(root, folder)?;
-    for n in 2..1000 {
-        let copy = format!("{stem}-{n}{extension}");
-        match OpenOptions::new().write(true).create_new(true).open(parent.join(&copy)) {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
-                    drop(file);
-                    let _ = fs::remove_file(parent.join(&copy));
-                    return Err(e.into());
-                }
-                return Ok(if folder.is_empty() { copy } else { format!("{folder}/{copy}") });
-            }
+    let (stem, extension) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    let (copy, mut file) = create_free(&parent, stem, &extension, 2)?;
+    if let Err(e) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(parent.join(&copy));
+        return Err(e.into());
+    }
+    Ok(if folder.is_empty() { copy } else { format!("{folder}/{copy}") })
+}
+
+/// Creates the first free one of `name`, `name-2`, `name-3`, counting from `first`.
+pub fn create_free(folder: &Path, stem: &str, extension: &str, first: usize) -> Result<(String, File), Error> {
+    for n in first..1000 {
+        let name = if n == 1 { format!("{stem}{extension}") } else { format!("{stem}-{n}{extension}") };
+        match OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
+            Ok(file) => return Ok((name, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }

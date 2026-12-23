@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { withAuthor } from "./author";
 import { explain, type Key, language, t } from "./i18n";
+import { $, busy } from "./window";
 
 interface Change {
   path: string;
@@ -7,7 +9,7 @@ interface Change {
   kind: "added" | "deleted" | "modified" | "renamed";
 }
 
-interface Status {
+export interface Status {
   started: boolean;
   changes: Change[];
   separate: string[];
@@ -29,25 +31,17 @@ interface Comparison {
   pieces: Piece[];
 }
 
-interface Author {
-  name: string;
-  email: string;
-}
-
 /** What the rest of the window does for the versions. */
 interface Project {
   name: () => string;
   /** Writes the open text to disk. False if it cannot. */
   flush: () => Promise<boolean>;
-  blocking: (work: () => Promise<void>) => Promise<void>;
   /** Stops what reads the files, until `replaced`. */
   pause: () => Promise<void>;
   /** The files on disk may be other ones now. */
   replaced: () => Promise<void>;
   say: (text: string) => void;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const PAGE = 100;
 /** Files shown at once: the others open with a click. */
@@ -60,7 +54,6 @@ const dates = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle
 export class Versions {
   #save = $<HTMLDialogElement>("save-panel");
   #history = $<HTMLDialogElement>("history");
-  #author = $<HTMLDialogElement>("author");
   #versions: Version[] = [];
   #selected: Version | undefined;
   #withNow = false;
@@ -70,9 +63,6 @@ export class Versions {
   constructor(private project: Project) {
     $("open-save").onclick = () => this.#openSave();
     $("open-history").onclick = () => this.#openHistory();
-    for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]")) {
-      button.onclick = () => button.closest("dialog")!.close();
-    }
     $("save-form").onsubmit = (event) => {
       event.preventDefault();
       this.#saveVersion();
@@ -88,10 +78,7 @@ export class Versions {
     const message = $<HTMLInputElement>("version-message");
     try {
       const { started, changes, separate } = await invoke<Status>("versions_status");
-      const names = changes.slice(0, LISTED_FILES).map((change) => listItem(describe(change)));
-      const others = changes.length - names.length;
-      if (others > 0) names.push(listItem(t("save.others", { n: String(others) })));
-      $("save-files").replaceChildren(...names);
+      $("save-files").replaceChildren(...fileList(changes));
       const notes: string[] = [];
       if (!changes.length) notes.push(t("error.no_changes"));
       else if (!started) notes.push(t("save.first", { folder: this.project.name() }));
@@ -112,9 +99,9 @@ export class Versions {
 
   async #saveVersion() {
     const message = $<HTMLInputElement>("version-message").value.trim();
-    await this.#busy(this.#save, async () => {
+    await busy(this.#save, async () => {
       try {
-        const done = await this.#withAuthor((author) => invoke("save_version", { message, author }));
+        const done = await withAuthor((author) => invoke("save_version", { message, author }));
         if (!done) return;
         this.#save.close();
         this.project.say(t("status.versionSaved"));
@@ -202,9 +189,12 @@ export class Versions {
     $("version-detail").textContent = byline(version);
     const withNow = this.#withNow;
     try {
-      const changes = await invoke<Change[]>("version_changes", { id: version.id, withNow });
+      const all = await invoke<Change[]>("version_changes", { id: version.id, withNow });
       if (request !== this.#request) return;
+      const changes = all.filter((change) => !isComment(change));
+      const comments = all.length - changes.length;
       const files = changes.map((change, index) => fileChanges(version.id, withNow, change, index < OPEN_FILES));
+      if (comments) files.push(paragraph(t("save.comments", { n: String(comments) })));
       if (!files.length) files.push(paragraph(t(withNow ? "history.sameAsNow" : "history.noFiles")));
       $("comparison").replaceChildren(...files);
     } catch (error) {
@@ -215,7 +205,7 @@ export class Versions {
   async #restore() {
     const version = this.#selected;
     if (!version) return;
-    await this.#busy(this.#history, async () => {
+    await busy(this.#history, async () => {
       const name = version.message;
       // The reason is in the window behind.
       if (!(await this.project.flush())) return this.#history.close();
@@ -223,7 +213,7 @@ export class Versions {
       try {
         await this.project.pause();
         let inTheWay: string[] = [];
-        const done = await this.#withAuthor(async (author) => {
+        const done = await withAuthor(async (author) => {
           const values = { message: t("history.restoredMessage", { name }), before: t("history.beforeMessage", { name }) };
           inTheWay = await invoke<string[]>("restore_version", { id: version.id, author, ...values });
         });
@@ -240,57 +230,6 @@ export class Versions {
     });
   }
 
-  /** Runs `work`, asking who the user is only if Git does not know. False if the user gives up. */
-  async #withAuthor(work: (author: Author | null) => Promise<unknown>) {
-    for (let author: Author | null = null; ; ) {
-      try {
-        await work(author);
-        return true;
-      } catch (error) {
-        if (error !== "no_author") throw error;
-        author = await this.#askAuthor();
-        if (!author) return false;
-      }
-    }
-  }
-
-  #askAuthor() {
-    return new Promise<Author | null>((resolve) => {
-      let author: Author | null = null;
-      $("author-form").onsubmit = (event) => {
-        event.preventDefault();
-        author = { name: $<HTMLInputElement>("author-name").value, email: $<HTMLInputElement>("author-email").value };
-        this.#author.close();
-      };
-      this.#author.onclose = () => {
-        document.body.inert = true;
-        resolve(author);
-      };
-      // The question comes in the middle of an operation that blocks the window.
-      document.body.inert = false;
-      this.#author.showModal();
-    });
-  }
-
-  /** Nothing can be clicked, not even Esc, until the operation ends. */
-  async #busy(dialog: HTMLDialogElement, work: () => Promise<void>) {
-    if (document.body.inert) return;
-    const focused = document.activeElement as HTMLElement | null;
-    const stay = (event: Event) => event.preventDefault();
-    dialog.addEventListener("cancel", stay);
-    dialog.ariaBusy = "true";
-    // An open dialog does not follow the inert body.
-    dialog.inert = true;
-    try {
-      await this.project.blocking(work);
-    } finally {
-      dialog.removeEventListener("cancel", stay);
-      dialog.ariaBusy = "false";
-      dialog.inert = false;
-      if (dialog.open) focused?.focus();
-    }
-  }
-
   #say(text: string, problem = false) {
     $("history-status").textContent = text;
     $("history-status").classList.toggle("problem", problem);
@@ -303,6 +242,19 @@ function byline({ author, mine, date }: Version) {
 
 function describe({ path, old, kind }: Change) {
   return t(`change.${kind}` as Key, { file: path, old: old ?? "" });
+}
+
+/** Comments are files too, but their names say nothing. */
+const isComment = ({ path }: Change) => /^postille\/[^/]+\.json$/.test(path);
+
+export function fileList(all: Change[]) {
+  const changes = all.filter((change) => !isComment(change));
+  const comments = all.length - changes.length;
+  const names = changes.slice(0, LISTED_FILES).map((change) => listItem(describe(change)));
+  const others = changes.length - names.length;
+  if (others > 0) names.push(listItem(t("save.others", { n: String(others) })));
+  if (comments) names.push(listItem(t("save.comments", { n: String(comments) })));
+  return names;
 }
 
 function listItem(text: string) {

@@ -216,6 +216,105 @@ nav :focus-visible {
   padding: 20px 24px 20px 8px;
 }
 
+.cm-commented {
+  background: #dcf2e8;
+  border-bottom: 1px solid #0f6b54;
+}
+
+/* The text and its comments share the space: the PDF gives some. */
+#project.with-comments {
+  grid-template-columns: 208px minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.margin {
+  position: relative;
+  flex: none;
+  width: 232px;
+  align-self: stretch;
+  background: var(--ground);
+  border-left: 1px solid var(--line);
+  font: 13px/1.45 "IBM Plex Sans", sans-serif;
+}
+
+#project:not(.with-comments) .margin {
+  display: none;
+}
+
+.note {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #e7f4ef;
+  border: 1px solid #0f6b54;
+  border-radius: 4px 14px 4px 4px;
+  overflow-wrap: anywhere;
+}
+
+.note p {
+  margin: 0;
+}
+
+.note strong {
+  color: #0f6b54;
+}
+
+.note time,
+.note .aside {
+  color: var(--muted);
+}
+
+.note q {
+  max-height: 60px;
+  overflow: auto;
+  font: 12px/1.6 "IBM Plex Mono", monospace;
+}
+
+.note .said {
+  white-space: pre-wrap;
+}
+
+.note textarea {
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  resize: vertical;
+}
+
+.note button,
+.comment-button {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.cm-editor:not(.cm-focused) .cm-tooltip:has(.comment-button) {
+  display: none;
+}
+
+nav button[data-comments]::after {
+  content: attr(data-comments);
+  float: right;
+  min-width: 18px;
+  padding: 0 5px;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  background: #0f6b54;
+  border-radius: 9px;
+}
+
+#comments-unread:not(:empty) {
+  margin-top: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 #editor .cm-gutters {
   color: var(--muted);
   background: #fff;
@@ -388,17 +487,21 @@ dialog p:empty {
   max-height: none;
   margin: 0 0 0 auto;
   padding: 20px;
+  overflow-wrap: anywhere;
 }
 
 .panel[open],
 .panel form,
-#save-fields {
+#save-fields,
+#sync-content,
+#sync-fields {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.panel input {
+.panel input:not([type="checkbox"]),
+.panel select {
   width: 100%;
   height: 36px;
   padding: 0 10px;
@@ -411,7 +514,8 @@ dialog p:empty {
   margin-bottom: -8px;
 }
 
-#save-files {
+#save-files,
+#sync-files {
   margin: -8px 0 0;
   padding: 0;
   list-style: none;
@@ -420,7 +524,8 @@ dialog p:empty {
   overflow-wrap: anywhere;
 }
 
-#history {
+#history,
+#conflicts {
   width: 100%;
   max-width: none;
   height: 100%;
@@ -435,6 +540,10 @@ dialog p:empty {
 
 #history header {
   grid-column: 1 / -1;
+}
+
+#history header,
+#conflicts header {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -443,7 +552,8 @@ dialog p:empty {
   border-bottom: 1px solid var(--line);
 }
 
-#history h1 {
+#history h1,
+#conflicts h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -569,4 +679,252 @@ ins {
   color: #0b5a43;
   background: #dcf2e8;
   text-decoration: none;
+}
+
+.tools {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+nav .tools button {
+  color: var(--blue);
+}
+
+nav li {
+  position: relative;
+}
+
+nav li > button:first-child,
+nav summary {
+  padding-right: 32px;
+}
+
+nav button.more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  padding: 7px 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Next to the text, not over it. */
+#search-panel {
+  position: fixed;
+  z-index: 1;
+  inset: 56px 0 0 auto;
+  width: calc((100% - 208px) / 2);
+  height: auto;
+  background: #fff;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+}
+
+#search-results,
+#search-results ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#search-results h3 {
+  margin: 8px 0 4px;
+}
+
+#search-results button {
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  border: 0;
+  text-align: left;
+  font: 12px/1.6 "IBM Plex Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+#search-results button:hover {
+  background: var(--ground);
+}
+
+mark,
+.cm-searchMatch {
+  color: inherit;
+  background: #fff1b8;
+}
+
+.cm-editor .cm-searchMatch-selected {
+  background: #ffd24d;
+}
+
+.cm-editor .cm-panels {
+  color: inherit;
+  background: var(--ground);
+  border-bottom: 1px solid var(--line);
+}
+
+.find {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+.find div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.find input:not([type="checkbox"]) {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  font: 13px "IBM Plex Mono", monospace;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+.find button {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.find label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.find .count {
+  color: var(--muted);
+}
+
+.cm-editor .cm-tooltip {
+  background: #fff;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+}
+
+.cm-editor .cm-tooltip-autocomplete > ul {
+  font: 13px/1.6 "IBM Plex Mono", monospace;
+}
+
+.cm-editor .cm-tooltip-autocomplete > ul > li {
+  padding: 3px 10px;
+}
+
+.cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  color: inherit;
+  background: var(--selected);
+}
+
+.cm-editor .cm-completionDetail {
+  color: var(--muted);
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+.cm-editor .cm-completionInfo {
+  padding: 8px 10px;
+  line-height: 1.4;
+}
+
+#conflicts[open] {
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+}
+
+#conflicts-count {
+  flex: 1;
+  color: var(--muted);
+  text-align: right;
+}
+
+#conflicts main {
+  overflow: auto;
+  padding: 24px 40px;
+}
+
+#conflicts main > p,
+#conflicts section {
+  max-width: 960px;
+  margin: 0 auto 24px;
+}
+
+#conflicts h2 {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+#conflicts h3 {
+  margin: 16px 0 8px;
+}
+
+#conflicts fieldset {
+  margin: 0 0 16px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+/* Inside the card, not on its border. */
+#conflicts legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0;
+}
+
+.cards {
+  clear: both;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.cards label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.cards label:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.cards label:hover {
+  border-color: var(--muted);
+}
+
+.cards label:has(:checked) {
+  background: var(--selected);
+  border-color: var(--blue);
+}
+
+.cards strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#conflicts .text {
+  font: 13px/1.75 "IBM Plex Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

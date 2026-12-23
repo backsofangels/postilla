@@ -11,6 +11,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { find, findPhrases } from "./find";
 import { t } from "./i18n";
 
 const colors = HighlightStyle.define([
@@ -34,7 +35,13 @@ export function lineEndings(text: string): { extension: Extension; join: string 
 }
 
 /** A new state for each file, so that undo never crosses from one file to another. */
-export function createState(path: string, text: string, onChange: (text: () => string) => void): EditorState {
+export function createState(
+  path: string,
+  text: string,
+  onChange: (text: () => string) => void,
+  extra: Extension = [],
+  latexOnly: Extension = [],
+): EditorState {
   const { extension, join } = lineEndings(text);
   return EditorState.create({
     doc: text,
@@ -46,14 +53,17 @@ export function createState(path: string, text: string, onChange: (text: () => s
       drawSelection(),
       bracketMatching(),
       highlightActiveLine(),
+      find,
+      extra,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": t("editor.label", { file: path }) }),
       EditorState.phrases.of({
         "Control character": t("editor.controlCharacter"),
         "Selection deleted": t("editor.selectionDeleted"),
+        ...findPhrases,
       }),
-      /\.(tex|sty|cls|ltx|tikz)$/i.test(path) ? latex : [],
+      /\.(tex|sty|cls|ltx|tikz)$/i.test(path) ? [latex, latexOnly] : [],
       syntaxHighlighting(colors),
       EditorView.updateListener.of(({ docChanged, state }) => {
         if (docChanged) onChange(() => state.doc.sliceString(0, undefined, join));

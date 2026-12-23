@@ -27,6 +27,8 @@ export class Preview {
   #again = false;
   /** While the files on disk are being replaced. */
   #paused = false;
+  /** The files changed, or a run was cut short, and nothing was compiled after that. */
+  #stale = false;
   #done = Promise.resolve();
   /** Changes with the project, so that late results of the old one are ignored. */
   #project = 0;
@@ -39,12 +41,16 @@ export class Preview {
     this.#showEmpty();
   }
 
-  /** Compiles only if `path` belongs to another document than the one in view. */
+  get main() {
+    return this.#main;
+  }
+
+  /** Compiles only if `path` belongs to another document than the one in view, or that one is old. */
   async follow(path: string) {
     const project = this.#project;
     try {
       const main = await invoke<string>("main_file", { path, shown: this.#main });
-      if (project === this.#project && main !== this.#main) await this.compile(path);
+      if (project === this.#project && (main !== this.#main || this.#stale)) await this.compile(path);
     } catch (error) {
       if (project === this.#project && this.#shown === "none" && !this.#running) this.#say(explain(error));
     }
@@ -62,6 +68,7 @@ export class Preview {
     this.#running = true;
     while (this.#again && !this.#paused) {
       this.#again = false;
+      this.#stale = false;
       await this.#run();
     }
     this.#running = false;
@@ -80,6 +87,7 @@ export class Preview {
   /** Requests made during the pause wait for the next `compile`. */
   resume() {
     this.#paused = false;
+    this.#stale = true;
   }
 
   reset() {

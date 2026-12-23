@@ -9,4 +9,4 @@ e non si aprono da soli in un browser (manca il loro runtime).
 - `Start`, `Cronologia`, `Conflitto`: progetti, versioni, conflitti
 - `Pagina`, `Fuoco`: idee alternative, non scelte
 
-La scelta delle postille è una proposta, non ancora confermata.
+La scelta delle postille a margine è confermata. Per ora l'app mostra i commenti, non ancora le modifiche degli altri.

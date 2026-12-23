@@ -1,0 +1,40 @@
+export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Blocks typing and clicks while the text on screen is about to be replaced. */
+export async function blocking(work: () => Promise<void>) {
+  document.body.inert = true;
+  try {
+    await work();
+  } finally {
+    document.body.inert = false;
+  }
+}
+
+/**
+ * Nothing can be clicked, not even Esc, until the operation of this dialog ends.
+ * `content` is the part to block, when a button of the dialog must go on working.
+ */
+export async function busy(dialog: HTMLDialogElement, work: () => Promise<void>, content: HTMLElement = dialog) {
+  if (document.body.inert) return;
+  const focused = document.activeElement as HTMLElement | null;
+  const stay = (event: Event) => event.preventDefault();
+  dialog.addEventListener("cancel", stay);
+  dialog.ariaBusy = "true";
+  // An open dialog does not follow the inert body.
+  content.inert = true;
+  try {
+    await blocking(work);
+  } finally {
+    dialog.removeEventListener("cancel", stay);
+    dialog.ariaBusy = "false";
+    content.inert = false;
+    if (dialog.open) focused?.focus();
+  }
+}
+
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
+  const created = document.createElement(tag);
+  created.textContent = text;
+  created.className = className;
+  return created;
+}

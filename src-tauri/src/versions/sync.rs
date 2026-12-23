@@ -1,0 +1,678 @@
+//! Shares the versions with the collaborators, through the remote repository the project already has.
+//! The files change once, when the result is known, and only if every change fits with the others.
+
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::{Output, Stdio};
+
+use serde::Serialize;
+
+use super::conflicts::{Conflict, Resolution};
+use super::{Author, Repository, check_id, parts, refusal, text};
+use crate::project::Error;
+
+/// Someone else can send a version between our reading and our sending.
+const TRIES: usize = 3;
+
+/// Where the collaborators are.
+struct Shared {
+    remote: String,
+    /// The user's own line of work, and the one it corresponds to.
+    branch: String,
+    theirs: String,
+    known: bool,
+}
+
+/// What happened. More than one thing can be true: versions received, but not sent.
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Synced {
+    saved: bool,
+    received: Vec<String>,
+    sent: bool,
+    /// What both sides changed in the same sentence, and the two versions it comes from.
+    conflicts: Vec<Conflict>,
+    between: Option<[String; 2]>,
+    /// Files on disk, in no version, that the received ones would replace.
+    in_the_way: Vec<String>,
+    problem: Option<Error>,
+}
+
+/// Why the collaborators cannot be reached.
+fn unreachable(output: &Output) -> Error {
+    const ACCESS: &[&str] = &[
+        "Authentication failed",
+        "could not read Username",
+        "could not read Password",
+        "Permission denied",
+        "Host key verification failed",
+        "does not appear to be a git repository",
+        "returned error: 401",
+        "returned error: 403",
+        "not found",
+        "denied",
+    ];
+    const OFFLINE: &[&str] = &["unable to access", "Could not resolve", "Connection ", "timed out", "hung up"];
+    let message = text(&output.stderr);
+    let has = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    match () {
+        _ if has(ACCESS) => Error::NoAccess,
+        _ if has(OFFLINE) => Error::Offline,
+        _ => refusal(output),
+    }
+}
+
+/// An address without the name and the password it may contain.
+fn readable(address: &str) -> String {
+    let address = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let address = address.rsplit_once('@').map_or(address, |(_, rest)| rest);
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    address.trim_end_matches('/').trim_end_matches(".git").to_owned()
+}
+
+impl Repository<'_> {
+    fn network(&self, args: &[&str]) -> Result<Output, Error> {
+        let mut command = self.command(args);
+        let chosen = ["GIT_SSH_COMMAND", "GIT_SSH"].iter().any(|name| env::var_os(name).is_some());
+        if !chosen && self.setting("core.sshCommand")?.is_none() {
+            // Otherwise SSH can wait forever for an answer to a question nobody sees.
+            command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        }
+        self.network.run(command.stdin(Stdio::null()))
+    }
+
+    fn shared(&self) -> Result<Shared, Error> {
+        if self.prefix.is_none() {
+            return Err(Error::NoShared);
+        }
+        self.check_ready()?;
+        let branch = text(&self.run(&["symbolic-ref", "--short", "HEAD"])?).trim_end().to_owned();
+        let setting = |name: &str| self.setting(&format!("branch.{branch}.{name}"));
+        if let (Some(remote), Some(theirs)) = (setting("remote")?, setting("merge")?)
+            && remote != "."
+        {
+            return Ok(Shared { remote, branch, theirs, known: true });
+        }
+        let remotes = text(&self.run(&["remote"])?);
+        let mut names = remotes.lines();
+        let remote = match (names.next(), names.next()) {
+            (Some(only), None) => only,
+            _ => remotes.lines().find(|name| *name == "origin").ok_or(Error::NoShared)?,
+        };
+        let theirs = format!("refs/heads/{branch}");
+        Ok(Shared { remote: remote.to_owned(), branch, theirs, known: false })
+    }
+
+    /// Where the versions go, in words the user can recognise.
+    pub fn place(&self) -> Result<String, Error> {
+        let remote = self.shared()?.remote;
+        let address = self.output(&["remote", "get-url", "--push", &remote], None)?;
+        Ok(readable(if address.status.success() { text(&address.stdout) } else { remote }.trim()))
+    }
+
+    /// `message` names the version with the user's changes, `joined` the one that unites them with the others.
+    pub fn sync(
+        &self,
+        message: &str,
+        joined: &str,
+        resolution: Option<Resolution>,
+        author: Option<Author>,
+    ) -> Result<Synced, Error> {
+        self.network.start();
+        let shared = self.shared()?;
+        if author.is_some() {
+            self.check_author(&author)?;
+            self.set_author(author)?;
+        }
+        let mut synced = Synced::default();
+        let unsaved = self.unsaved()?.0;
+        if !unsaved.is_empty() {
+            self.check_author(&None)?;
+            self.record(message, &unsaved)?;
+            synced.saved = true;
+        }
+        if self.has_versions()? {
+            // Git would refuse to replace files where only the line endings differ.
+            self.run(&["add", "-u", "--", "."])?;
+        }
+        let settled = resolution.map_or(Ok(true), |chosen| self.settle(&chosen, joined, &mut synced));
+        let result = match settled {
+            Ok(true) => self.exchange(&shared, joined, &mut synced),
+            other => other.map(|_| ()),
+        };
+        match result {
+            Err(Error::NoAuthor) => return Err(Error::NoAuthor),
+            result => synced.problem = result.err(),
+        }
+        Ok(synced)
+    }
+
+    /// Joins the two versions as the user chose. If something changed since then, the choices do not count:
+    /// what follows asks again.
+    fn settle(&self, chosen: &Resolution, joined: &str, synced: &mut Synced) -> Result<bool, Error> {
+        check_id(&chosen.theirs)?;
+        if text(&self.run(&["rev-parse", "HEAD"])?).trim_end() != chosen.mine {
+            return Ok(true);
+        }
+        self.receive(&chosen.theirs, joined, Some(chosen), synced)
+    }
+
+    fn exchange(&self, shared: &Shared, joined: &str, synced: &mut Synced) -> Result<(), Error> {
+        for _ in 0..TRIES {
+            let theirs = self.fetch(shared)?;
+            if let Some(theirs) = &theirs
+                && !self.receive(theirs, joined, None, synced)?
+            {
+                return Ok(());
+            }
+            if !self.has_versions()? {
+                return Err(Error::NoChanges);
+            }
+            let mine = text(&self.run(&["rev-parse", "HEAD"])?).trim_end().to_owned();
+            if theirs.as_ref() == Some(&mine) {
+                return Ok(());
+            }
+            if self.send(shared, &mine)? {
+                synced.sent = true;
+                return Ok(());
+            }
+        }
+        Err(Error::NotSent)
+    }
+
+    /// The last version of the collaborators, or nothing if the shared project is still empty.
+    fn fetch(&self, shared: &Shared) -> Result<Option<String>, Error> {
+        let options = ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--"];
+        let output = self.network(&[&options[..], &[&shared.remote, &shared.theirs]].concat())?;
+        if output.status.success() {
+            return Ok(Some(text(&self.run(&["rev-parse", "FETCH_HEAD"])?).trim_end().to_owned()));
+        }
+        if !text(&output.stderr).contains("couldn't find remote ref") {
+            return Err(unreachable(&output));
+        }
+        let lines = self.network(&["ls-remote", "-q", "--heads", "--", &shared.remote])?;
+        if !lines.status.success() {
+            return Err(unreachable(&lines));
+        }
+        // Sending to a new place would hide the versions where nobody looks.
+        if lines.stdout.is_empty() { Ok(None) } else { Err(Error::NoCounterpart) }
+    }
+
+    /// False if the two sides do not fit together. In that case no file has changed.
+    fn receive(
+        &self,
+        theirs: &str,
+        joined: &str,
+        chosen: Option<&Resolution>,
+        synced: &mut Synced,
+    ) -> Result<bool, Error> {
+        let started = self.has_versions()?;
+        if started && self.succeeds(&["merge-base", "--is-ancestor", theirs, "HEAD"])? {
+            return Ok(true);
+        }
+        let next = if !started || self.succeeds(&["merge-base", "--is-ancestor", "HEAD", theirs])? {
+            theirs.to_owned()
+        } else {
+            self.check_author(&None)?;
+            match self.combine(theirs, chosen.map_or(&[], |chosen| &chosen.picks))? {
+                Ok(tree) => self.join(&tree, theirs, joined)?,
+                Err(conflicts) => {
+                    let mine = text(&self.run(&["rev-parse", "HEAD"])?).trim_end().to_owned();
+                    synced.between = Some([mine, theirs.to_owned()]);
+                    synced.conflicts = conflicts;
+                    return Ok(false);
+                }
+            }
+        };
+        let received = self.difference_of_names(&next)?;
+        synced.in_the_way = self.advance(&next)?;
+        if !synced.in_the_way.is_empty() {
+            return Ok(false);
+        }
+        synced.received.extend(received);
+        Ok(true)
+    }
+
+    /// Git counts these paths from the top of the repository. Two different files never get the same name.
+    pub(super) fn inside(&self, path: String) -> String {
+        let prefix = self.prefix.as_deref().unwrap_or_default();
+        match path.strip_prefix(prefix) {
+            Some(rest) => rest.to_owned(),
+            None => "../".repeat(prefix.matches('/').count()) + &path,
+        }
+    }
+
+    pub(super) fn top(&self) -> Result<String, Error> {
+        Ok(text(&self.run(&["rev-parse", "--show-toplevel"])?).trim_end().to_owned())
+    }
+
+    /// The version that follows both the user's last one and `theirs`.
+    fn join(&self, tree: &str, theirs: &str, message: &str) -> Result<String, Error> {
+        let id = self.run(&["commit-tree", "-p", "HEAD", "-p", theirs, "-m", message, tree])?;
+        Ok(text(&id).trim_end().to_owned())
+    }
+
+    /// The user's last version, or an empty one before the first.
+    fn last(&self) -> Result<String, Error> {
+        if self.has_versions()? {
+            return Ok("HEAD".to_owned());
+        }
+        Ok(text(&self.run_with(&["hash-object", "-t", "tree", "--stdin"], Some(b""))?).trim_end().to_owned())
+    }
+
+    fn difference_of_names(&self, next: &str) -> Result<Vec<String>, Error> {
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--relative", &self.last()?, next];
+        Ok(parts(&self.run(&args)?))
+    }
+
+    /// Goes on to a version that contains the user's last one. Returns the files that stopped it.
+    fn advance(&self, next: &str) -> Result<Vec<String>, Error> {
+        let last = self.last()?;
+        let args = ["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next];
+        let output = self.output(&args, None)?;
+        if output.status.success() {
+            return Ok(Vec::new());
+        }
+        // Git lists the files it refuses to replace, and then it has not touched any.
+        let message = text(&output.stderr);
+        let refused: Vec<_> = message.lines().filter_map(|l| l.strip_prefix('\t')).map(str::to_owned).collect();
+        if refused.is_empty() {
+            self.go_back(&last, next)?;
+            return Err(refusal(&output));
+        }
+        Ok(refused.into_iter().map(|path| self.inside(path)).collect())
+    }
+
+    /// Takes back an `advance` that stopped halfway, for example because of a file open elsewhere.
+    /// Only what is exactly as in `next` goes back: anything else is not from there.
+    fn go_back(&self, last: &str, next: &str) -> Result<(), Error> {
+        let top = self.top()?;
+        let changes = parts(&self.run(&["diff-tree", "-r", "-z", "--no-renames", last, next])?);
+        for change in changes.chunks_exact(2) {
+            let (fields, path) = (change[0].split(' ').collect::<Vec<_>>(), &change[1]);
+            let [_, _, _, new, kind] = fields[..] else { continue };
+            let file = Path::new(&top).join(path);
+            let arrived = if kind == "D" {
+                file.symlink_metadata().is_err()
+            } else {
+                let filter = format!("--path={path}");
+                file.is_file() && {
+                    let id = self.output(&["-C", &top, "hash-object", &filter, "--", path], None)?;
+                    text(&id.stdout).trim_end() == new
+                }
+            };
+            if !arrived {
+                continue;
+            }
+            if kind == "A" {
+                fs::remove_file(file)?;
+            } else {
+                let source = format!("--source={last}");
+                self.run(&["-C", &top, "restore", &source, "--staged", "--worktree", "--", path])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// False if someone else sent a version in the meantime.
+    fn send(&self, shared: &Shared, mine: &str) -> Result<bool, Error> {
+        let what = format!("{mine}:{}", shared.theirs);
+        let options = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--"];
+        let output = self.network(&[&options[..], &[&shared.remote, &what]].concat())?;
+        if output.status.success() {
+            if !shared.known {
+                self.run(&["config", "--local", &format!("branch.{}.remote", shared.branch), &shared.remote])?;
+                self.run(&["config", "--local", &format!("branch.{}.merge", shared.branch), &shared.theirs])?;
+            }
+            return Ok(true);
+        }
+        let answer = text(&output.stdout);
+        // Two versions sent in the same instant: the shared project was changing under ours.
+        if ["cannot lock ref", "failed to update ref"].iter().any(|words| answer.contains(words)) {
+            Ok(false)
+        } else if answer.contains("[remote rejected]") {
+            refusal(&output);
+            Err(Error::PushRefused)
+        } else if answer.contains("[rejected]") {
+            Ok(false)
+        } else {
+            Err(unreachable(&output))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::Project;
+    use crate::comments;
+    use super::*;
+    use std::time::Duration;
+
+    fn author(name: &str) -> Option<Author> {
+        Some(Author { name: name.into(), email: format!("{name}@example.org") })
+    }
+
+    /// An empty shared project, Anna who has just sent hers, and Marco who has just received it.
+    fn pair() -> (Project, Project) {
+        let anna = Project::started();
+        anna.write(".git/anna", "");
+        let shared = anna.outside("condiviso.git");
+        anna.git(&["init", "-q", "--bare", "-b", "main", &shared]);
+        anna.git(&["remote", "add", "origin", &shared]);
+        assert_eq!(sync(&anna), Synced { sent: true, ..Synced::default() });
+        let marco = Project::empty();
+        marco.git_init();
+        marco.git(&["remote", "add", "origin", &shared]);
+        let got = sync(&marco);
+        assert_eq!((got.received.len(), got.problem), (3, None));
+        assert_eq!(marco.read("main.tex").unwrap(), "Uno due tre.\n");
+        (anna, marco)
+    }
+
+    fn sync(project: &Project) -> Synced {
+        let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
+        project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
+    }
+
+    #[test]
+    fn joins_changes_that_fit_together() {
+        let (anna, marco) = pair();
+        assert_eq!(sync(&anna), Synced::default());
+        // Another program can change only the line endings.
+        marco.git(&["config", "core.autocrlf", "true"]);
+        marco.write("main.tex", "Uno due tre.\r\n");
+        anna.write("main.tex", "Uno due tre, quattro.\n");
+        assert_eq!(sync(&anna), Synced { saved: true, sent: true, ..Synced::default() });
+
+        marco.write("capitoli/metodo.tex", "Altro metodo.\n");
+        marco.write("nuovo è.tex", "Nuovo.\n");
+        let received = vec!["main.tex".to_owned()];
+        assert_eq!(sync(&marco), Synced { saved: true, sent: true, received, ..Synced::default() });
+        assert_eq!(marco.messages()[..2], ["Riuniti", "Modifiche"]);
+        assert!(marco.clean());
+
+        assert_eq!(sync(&anna).received, ["capitoli/metodo.tex", "nuovo è.tex"]);
+        for path in ["main.tex", "capitoli/metodo.tex", "nuovo è.tex"] {
+            assert_eq!(anna.read(path), marco.read(path));
+        }
+        assert_eq!(anna.git(&["rev-parse", "HEAD"]), marco.git(&["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn stops_without_touching_the_files_when_both_changed_the_same_text() {
+        let (anna, marco) = pair();
+        anna.write("main.tex", "Uno di Anna.\n");
+        anna.write("capitoli/metodo.tex", "Metodo di Anna.\n");
+        sync(&anna);
+        marco.write("main.tex", "Uno di Marco.\n");
+        let stopped = sync(&marco);
+        assert_eq!((stopped.saved, stopped.sent, stopped.conflicts.len()), (true, false, 1));
+        assert_eq!(marco.read("main.tex").unwrap(), "Uno di Marco.\n");
+        assert_eq!(marco.read("capitoli/metodo.tex").unwrap(), "Perché il metodo è così.\n");
+        assert_eq!(marco.messages()[0], "Modifiche");
+        assert!(marco.clean() && marco.open().check_ready().is_ok());
+        assert_eq!(sync(&marco).conflicts, stopped.conflicts);
+    }
+
+    /// Answers the questions of `synced`, one letter each.
+    fn choose(project: &Project, synced: &Synced, picks: serde_json::Value) -> Synced {
+        let [mine, theirs] = synced.between.clone().unwrap();
+        let resolution = serde_json::json!({ "mine": mine, "theirs": theirs, "picks": picks });
+        let resolution = Some(serde_json::from_value(resolution).unwrap());
+        project.open().sync("Modifiche", "Riuniti", resolution, None).unwrap()
+    }
+
+    #[test]
+    fn asks_only_about_the_sentence_that_both_changed() {
+        let (anna, marco) = pair();
+        let article = "\\section{Introduzione}\nLe reti sono comuni. La batteria dipende da vari fattori. Vedi Fig. 3. Fine.\n\nAltro.\n";
+        anna.write("main.tex", article);
+        sync(&anna);
+        sync(&marco);
+        // Two sentences side by side: nothing to ask.
+        anna.write("main.tex", &article.replace("Le reti sono", "Le reti di sensori sono"));
+        sync(&anna);
+        marco.write("main.tex", &article.replace("vari fattori", "molti fattori"));
+        assert_eq!(sync(&marco).conflicts, []);
+        let article = "\\section{Introduzione}\nLe reti di sensori sono comuni. La batteria dipende da molti fattori. Vedi Fig. 3. Fine.\n\nAltro.\n";
+        assert_eq!(marco.read("main.tex").unwrap(), article);
+        sync(&anna);
+
+        anna.write("main.tex", &article.replace("dipende da molti fattori", "dura poco").replace("Altro", "Di Anna"));
+        sync(&anna);
+        marco.write("main.tex", &article.replace("molti fattori", "due fattori").replace("Altro", "Di Marco"));
+        let asked = sync(&marco);
+        let json = serde_json::to_value(&asked.conflicts).unwrap();
+        assert_eq!(json[0]["who"], "anna");
+        assert_eq!(json[0]["choices"][0], serde_json::json!({
+            "section": "Introduzione",
+            "before": "\\section{Introduzione}\nLe reti di sensori sono comuni. ",
+            "mine": "La batteria dipende da due fattori. ",
+            "theirs": "La batteria dura poco. ",
+            "after": "Vedi Fig. 3. Fine.",
+        }));
+
+        // Anna goes on in the meantime: the choices still count.
+        anna.write("capitoli/metodo.tex", "Nuovo metodo.\n");
+        sync(&anna);
+        let done = choose(&marco, &asked, serde_json::json!([{ "path": "main.tex", "picks": ["both", "theirs"] }]));
+        assert_eq!((done.sent, done.problem, done.conflicts), (true, None, vec![]));
+        let expected = article
+            .replace("La batteria dipende da molti fattori.", "La batteria dipende da due fattori. La batteria dura poco.")
+            .replace("Altro", "Di Anna");
+        assert_eq!(marco.read("main.tex").unwrap(), expected);
+        assert_eq!(marco.read("capitoli/metodo.tex").unwrap(), "Nuovo metodo.\n");
+        assert!(marco.clean() && !marco.root.join(".git/postilla").exists());
+        sync(&anna);
+        assert_eq!(anna.read("main.tex").unwrap(), expected);
+    }
+
+    #[test]
+    fn renames_never_lose_text_nor_leave_marks() {
+        let (anna, marco) = pair();
+        let long = |changed: &str| (1..20).map(|n| format!("Riga {n}{}\n", if n == 5 { changed } else { "" })).collect();
+        let text: String = long("");
+        anna.write("ren.tex", &text);
+        let place = serde_json::json!({ "file": "ren.tex", "before": "", "quote": "Riga 5", "after": "" });
+        let comment = serde_json::json!({ "place": place, "text": "Perché?", "date": "2026-12-24T10:00:00Z" });
+        comments::add(&anna.root, serde_json::from_value(comment).unwrap(), "Anna".into()).unwrap();
+        anna.write("capitoli/due.tex", &text.replace("Riga", "Altra"));
+        sync(&anna);
+        sync(&marco);
+        let rename = |project: &Project, from: &str, to: &str| {
+            fs::rename(project.root.join(from), project.root.join(to)).unwrap();
+            comments::follow(&project.root, from, to).unwrap();
+        };
+        rename(&anna, "capitoli", "sezioni");
+        rename(&anna, "ren.tex", "anna.tex");
+        anna.write("anna.tex", &long(" di Anna"));
+        sync(&anna);
+        marco.write("capitoli/nuovo.tex", "Nuovo.\n");
+        rename(&marco, "ren.tex", "marco.tex");
+        marco.write("marco.tex", &long(" di Marco"));
+        let done = sync(&marco);
+        assert_eq!((done.sent, done.problem, done.conflicts), (true, None, vec![]));
+        assert_eq!(marco.read("capitoli/nuovo.tex").unwrap(), "Nuovo.\n");
+        assert!(marco.read("sezioni/due.tex").is_some() && marco.read("ren.tex").is_none());
+        assert_eq!(marco.read("anna.tex").unwrap(), long(" di Anna"));
+        assert_eq!(marco.read("marco.tex").unwrap(), long(" di Marco"));
+        let found = serde_json::to_value(comments::list(&marco.root).unwrap()).unwrap();
+        assert_eq!((&found["unread"], &found["messages"][0]["place"]["file"]), (&serde_json::json!([]), &"marco.tex".into()));
+    }
+
+    #[test]
+    fn tells_apart_files_with_the_same_name_in_a_larger_project() {
+        let (anna, marco) = pair();
+        for path in ["metodo.tex", "capitoli/metodo.tex"] {
+            anna.write(path, "Prima.\n");
+        }
+        sync(&anna);
+        sync(&marco);
+        for (project, text) in [(&anna, "Di Anna.\n"), (&marco, "Di Marco.\n")] {
+            for path in ["metodo.tex", "capitoli/metodo.tex"] {
+                project.write(path, text);
+            }
+        }
+        sync(&anna);
+        marco.save("Di Marco");
+        let inner = marco.inner("capitoli");
+        let asked = sync(&inner);
+        let picks = serde_json::json!([
+            { "path": "../metodo.tex", "picks": ["theirs"] },
+            { "path": "metodo.tex", "picks": ["mine"] },
+        ]);
+        assert!(choose(&inner, &asked, picks).sent);
+        assert_eq!(marco.read("metodo.tex").unwrap(), "Di Anna.\n");
+        assert_eq!(inner.read("metodo.tex").unwrap(), "Di Marco.\n");
+    }
+
+    #[test]
+    fn asks_about_whole_files_when_there_are_no_sentences_to_choose() {
+        let (anna, marco) = pair();
+        for name in ["figura.png", "tolto da anna.tex", "tolto da marco.tex"] {
+            anna.write(name, &format!("\0 {name}\nuno\ndue\ntre\n"));
+        }
+        sync(&anna);
+        sync(&marco);
+        anna.write("figura.png", "\0anna");
+        fs::remove_file(anna.root.join("tolto da anna.tex")).unwrap();
+        anna.write("tolto da marco.tex", "Di Anna.\n");
+        sync(&anna);
+        marco.write("figura.png", "\0marco");
+        marco.write("tolto da anna.tex", "Di Marco.\n");
+        fs::remove_file(marco.root.join("tolto da marco.tex")).unwrap();
+        let asked = sync(&marco);
+        let json = serde_json::to_value(&asked.conflicts).unwrap();
+        let sides: Vec<_> = json.as_array().unwrap().iter().map(|c| (&c["path"], &c["mine"], &c["theirs"])).collect();
+        let (yes, no) = (serde_json::json!(true), serde_json::json!(false));
+        let names = ["figura.png", "tolto da anna.tex", "tolto da marco.tex"].map(|name| serde_json::json!(name));
+        assert_eq!(sides, [(&names[0], &yes, &yes), (&names[1], &yes, &no), (&names[2], &no, &yes)]);
+
+        // An incomplete answer changes nothing and asks again.
+        let some = serde_json::json!([{ "path": "figura.png", "picks": ["theirs"] }]);
+        assert_eq!(choose(&marco, &asked, some).conflicts.len(), 2);
+        assert_eq!(marco.read("figura.png").unwrap(), "\0marco");
+
+        let all = serde_json::json!([
+            { "path": "figura.png", "picks": ["theirs"] },
+            { "path": "tolto da anna.tex", "picks": ["mine"] },
+            { "path": "tolto da marco.tex", "picks": ["mine"] },
+        ]);
+        assert!(choose(&marco, &asked, all).sent);
+        assert_eq!(marco.read("figura.png").unwrap(), "\0anna");
+        assert_eq!(marco.read("tolto da anna.tex").unwrap(), "Di Marco.\n");
+        assert!(marco.read("tolto da marco.tex").is_none() && marco.clean());
+    }
+
+    #[test]
+    fn never_replaces_files_that_are_in_no_version() {
+        let (anna, marco) = pair();
+        anna.write("dati.txt", "Di Anna.\n");
+        sync(&anna);
+        marco.write(".git/info/exclude", "dati.txt\n");
+        marco.write("dati.txt", "Solo mio.\n");
+        assert_eq!(sync(&marco).in_the_way, ["dati.txt"]);
+        assert_eq!(marco.read("dati.txt").unwrap(), "Solo mio.\n");
+    }
+
+    #[test]
+    fn keeps_out_of_the_way_of_changes_outside_the_open_folder() {
+        let (anna, marco) = pair();
+        anna.write("main.tex", "Di Anna.\n");
+        anna.write("capitoli/metodo.tex", "Metodo di Anna.\n");
+        sync(&anna);
+        marco.write("main.tex", "Non salvato.\n");
+        let inner = marco.inner("capitoli");
+        assert_eq!(sync(&inner).in_the_way, ["../main.tex"]);
+        assert_eq!(inner.read("metodo.tex").unwrap(), "Perché il metodo è così.\n");
+        marco.git(&["restore", "main.tex"]);
+        let done = sync(&inner);
+        assert_eq!((done.received, done.in_the_way, done.problem), (vec!["metodo.tex".into()], vec![], None));
+        assert_eq!(marco.read("main.tex").unwrap(), "Di Anna.\n");
+    }
+
+    #[test]
+    fn tries_again_when_someone_sends_first() {
+        let (anna, marco) = pair();
+        anna.write("main.tex", "Di Anna.\n");
+        anna.save("Di Anna");
+        marco.write("capitoli/metodo.tex", "Di Marco.\n");
+        marco.save("Di Marco");
+        // Anna sends just before Marco does, once.
+        let anna_sends = format!(
+            "test -e .git/once && exit 0\ntouch .git/once\nunset GIT_DIR\ngit -C '{}' push -q origin main",
+            anna.outside("Tesi perché no").replace('\\', "/")
+        );
+        marco.hook("pre-push", &anna_sends);
+        let result = sync(&marco);
+        assert_eq!(result, Synced { sent: true, received: vec!["main.tex".into()], ..Synced::default() });
+    }
+
+    #[test]
+    fn explains_what_does_not_correspond() {
+        let alone = Project::started();
+        assert_eq!(alone.open().place().unwrap_err(), Error::NoShared);
+
+        let (anna, marco) = pair();
+        marco.git(&["checkout", "-q", "-b", "master"]);
+        assert_eq!(sync(&marco).problem, Some(Error::NoCounterpart));
+
+        alone.git(&["remote", "add", "origin", &anna.outside("condiviso.git")]);
+        assert_eq!(sync(&alone).problem, Some(Error::Unrelated));
+        assert_eq!(alone.read("main.tex").unwrap(), "Uno due tre.\n");
+
+        let refuse = anna.outside("condiviso.git/hooks/pre-receive");
+        super::super::tests::script(Path::new(&refuse), "exit 1");
+        anna.write("main.tex", "Rifiutato.\n");
+        let refused = sync(&anna);
+        assert_eq!((refused.saved, refused.sent, refused.problem), (true, false, Some(Error::PushRefused)));
+
+        anna.git(&["remote", "set-url", "origin", &anna.outside("manca.git")]);
+        assert_eq!(sync(&anna).problem, Some(Error::NoAccess));
+        // Nobody listens on this port.
+        anna.git(&["remote", "set-url", "origin", "http://127.0.0.1:9/articolo.git"]);
+        assert_eq!(sync(&anna).problem, Some(Error::Offline));
+    }
+
+    #[test]
+    fn hides_names_and_passwords_of_the_address() {
+        assert_eq!(readable("https://anna:se@greto@github.com/gruppo/articolo.git"), "github.com/gruppo/articolo");
+        assert_eq!(readable("git@github.com:gruppo/articolo.git"), "github.com:gruppo/articolo");
+    }
+
+    #[test]
+    fn can_be_interrupted() {
+        let (anna, _marco) = pair();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/articolo.git", silent.local_addr().unwrap());
+        anna.git(&["remote", "set-url", "origin", &address]);
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| sync(&anna));
+            let _connection = silent.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            anna.versions.stop();
+            assert_eq!(run.join().unwrap().problem, Some(Error::Stopped));
+        });
+    }
+
+    /// Windows does not replace a file that another program keeps for itself.
+    #[cfg(windows)]
+    #[test]
+    fn goes_back_when_a_file_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (anna, marco) = pair();
+        anna.write("a prima.tex", "Nuovo.\n");
+        anna.write("capitoli/metodo.tex", "Di Anna.\n");
+        anna.write("main.tex", "Di Anna.\n");
+        sync(&anna);
+        let before = marco.git(&["rev-parse", "HEAD"]);
+        let locked = fs::OpenOptions::new().read(true).share_mode(1).open(marco.root.join("main.tex")).unwrap();
+        assert_eq!(sync(&marco).problem, Some(Error::GitLocked));
+        assert_eq!(marco.read("capitoli/metodo.tex").unwrap(), "Perché il metodo è così.\n");
+        assert!(marco.read("a prima.tex").is_none() && marco.clean());
+        assert_eq!(marco.git(&["rev-parse", "HEAD"]), before);
+        drop(locked);
+        assert_eq!(sync(&marco).received.len(), 3);
+    }
+}

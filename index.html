@@ -29,10 +29,19 @@
         <button data-open-folder data-t="folder.openAnother"></button>
         <button id="open-history" data-t="history.title"></button>
         <button id="open-save" data-t="save.open"></button>
+        <button id="open-sync" class="primary" data-t="sync.open"></button>
       </header>
       <nav data-t-label="files.title">
         <h2 data-t="files.title"></h2>
+        <div class="tools">
+          <button id="new-file" data-t="files.newFile"></button>
+          <button id="new-folder" data-t="files.newFolder"></button>
+          <button id="add-files" data-t="files.add"></button>
+          <button id="open-search" data-t="search.open" title="Ctrl+Shift+F"></button>
+          <button id="resolved" aria-pressed="false" hidden></button>
+        </div>
         <ul id="files"></ul>
+        <p id="comments-unread"></p>
       </nav>
       <main>
         <p id="hint" data-t="editor.hint"></p>
@@ -50,6 +59,56 @@
         </div>
       </section>
     </div>
+
+    <dialog id="search-panel" class="panel" aria-labelledby="search-title">
+      <div class="heading">
+        <h2 id="search-title" data-t="search.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="search-form">
+        <label for="search-query" data-t="find.find"></label>
+        <input id="search-query" autocomplete="off" spellcheck="false" />
+        <label class="check"><input id="search-case" type="checkbox" /><span data-t="find.matchCase"></span></label>
+        <label for="search-with" data-t="find.replaceWith"></label>
+        <input id="search-with" autocomplete="off" spellcheck="false" />
+      </form>
+      <div class="choice">
+        <button id="search-replace" data-t="search.replaceAll" disabled></button>
+        <button id="search-undo" data-t="search.undo" hidden></button>
+      </div>
+      <p id="search-status" role="status"></p>
+      <ul id="search-results"></ul>
+    </dialog>
+
+    <dialog id="create" class="panel" aria-labelledby="create-title">
+      <div class="heading">
+        <h2 id="create-title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="create-form">
+        <label for="create-name" data-t="files.name"></label>
+        <input id="create-name" required autocomplete="off" spellcheck="false" />
+        <p id="create-hint" data-t="files.nameHint"></p>
+        <label for="create-folder" data-t="files.where"></label>
+        <select id="create-folder"></select>
+        <button class="primary" data-t="files.create"></button>
+      </form>
+      <p id="create-problem" class="problem" role="alert"></p>
+    </dialog>
+
+    <dialog id="item" class="panel" aria-labelledby="item-title">
+      <div class="heading">
+        <h2 id="item-title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="item-form">
+        <label for="item-name" data-t="files.name"></label>
+        <input id="item-name" required autocomplete="off" spellcheck="false" />
+        <button class="primary" data-t="files.rename"></button>
+      </form>
+      <button id="item-remove" data-t="files.remove"></button>
+      <p id="item-problem" class="problem" role="alert"></p>
+    </dialog>
 
     <dialog id="save-panel" class="panel" aria-labelledby="save-title">
       <div class="heading">
@@ -95,6 +154,42 @@
           <p class="legend" data-t="history.legend"></p>
           <div id="comparison"></div>
         </div>
+      </main>
+    </dialog>
+
+    <dialog id="sync" class="panel" aria-labelledby="sync-title">
+      <div id="sync-content">
+        <div class="heading">
+          <h2 id="sync-title" data-t="sync.open"></h2>
+          <button id="sync-close" data-close data-t="panel.close"></button>
+        </div>
+        <p id="sync-place"></p>
+        <form id="sync-form">
+          <div id="sync-fields">
+            <p data-t="sync.explain"></p>
+            <p id="sync-note"></p>
+            <label for="sync-message" data-t="save.message"></label>
+            <input id="sync-message" required pattern=".*\S.*" maxlength="200" autocomplete="off" data-t-placeholder="save.example" />
+            <h3 data-t="save.files"></h3>
+            <ul id="sync-files"></ul>
+            <button class="primary" data-t="sync.open"></button>
+          </div>
+        </form>
+      </div>
+      <p id="sync-status" role="status"></p>
+      <button id="sync-stop" data-t="sync.stop" hidden></button>
+    </dialog>
+
+    <dialog id="conflicts" aria-labelledby="conflicts-title">
+      <header>
+        <button data-close data-t="conflicts.later"></button>
+        <h1 id="conflicts-title" data-t="conflicts.title"></h1>
+        <span id="conflicts-count" role="status"></span>
+        <button id="conflicts-confirm" class="primary" data-t="conflicts.confirm"></button>
+      </header>
+      <main>
+        <p data-t="conflicts.explain"></p>
+        <div id="conflicts-list"></div>
       </main>
     </dialog>
 

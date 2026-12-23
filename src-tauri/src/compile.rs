@@ -12,8 +12,8 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 
-use crate::project::{Error, resolve};
-use crate::tools::{plain, program, quiet, search_path};
+use crate::project::{Error, relative, resolve, walk};
+use crate::tools::{Runner, plain, program, search_path};
 
 const MAX_PASSES: usize = 5;
 /// The files LaTeX writes for its own next pass.
@@ -116,18 +116,6 @@ fn mirror_folders(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Every file below `folder`, except in hidden folders.
-fn walk(folder: &Path, visit: &mut impl FnMut(&Path)) {
-    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let Ok(kind) = item.file_type() else { continue };
-        if kind.is_file() {
-            visit(&item.path());
-        } else if kind.is_dir() && !item.file_name().to_string_lossy().starts_with('.') {
-            walk(&item.path(), visit);
-        }
-    }
-}
-
 fn hash(value: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
@@ -204,14 +192,8 @@ pub struct Outcome {
 #[derive(Default)]
 pub struct Compiler {
     turn: Mutex<()>,
-    process: Mutex<Process>,
+    process: Runner,
     pdf: Mutex<Option<PathBuf>>,
-}
-
-#[derive(Default)]
-struct Process {
-    id: Option<u32>,
-    stopped: bool,
 }
 
 /// Where a document is and where its build files go: never inside the user's project.
@@ -230,7 +212,7 @@ impl Compiler {
 
     pub fn compile(&self, root: &Path, path: &str, shown: &str, cache: &Path) -> Result<Outcome, Error> {
         let _turn = self.turn.lock().unwrap();
-        self.process.lock().unwrap().stopped = false;
+        self.process.start();
         let main = find_main(root, path, shown)?;
         let engine = find_engine(&search_path()).ok_or(Error::NoEngine)?;
         let folder = main.parent().ok_or(Error::Io)?;
@@ -265,27 +247,11 @@ impl Compiler {
     }
 
     pub fn stop(&self) {
-        let mut process = self.process.lock().unwrap();
-        process.stopped = true;
-        if let Some(id) = process.id {
-            kill_tree(id);
-        }
+        self.process.stop();
     }
 
     fn run(&self, command: &mut Command) -> Result<Output, Error> {
-        let child = {
-            let mut process = self.process.lock().unwrap();
-            if process.stopped {
-                return Err(Error::Stopped);
-            }
-            let child = prepare(command).spawn()?;
-            process.id = Some(child.id());
-            child
-        };
-        let output = child.wait_with_output();
-        let mut process = self.process.lock().unwrap();
-        process.id = None;
-        if process.stopped { Err(Error::Stopped) } else { Ok(output?) }
+        self.process.run(prepare(command))
     }
 
     /// Repeats LaTeX until its own files stop changing, with the bibliography and index in between.
@@ -398,26 +364,11 @@ fn joined(prefix: &str, path: &Path) -> OsString {
     text
 }
 
-fn relative(root: &Path, file: &Path) -> Result<String, Error> {
-    let path = file.strip_prefix(root).map_err(|_| Error::Outside)?;
-    Ok(path.to_string_lossy().replace('\\', "/"))
-}
-
 fn prepare(command: &mut Command) -> &mut Command {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     // Keeps messages on one line in the log.
     command.env("max_print_line", "1000");
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    quiet(command)
-}
-
-/// LaTeX starts other programs: they must stop too.
-fn kill_tree(id: u32) {
-    #[cfg(windows)]
-    let _ = quiet(Command::new("taskkill").args(["/T", "/F", "/PID", &id.to_string()])).output();
-    #[cfg(unix)]
-    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{id}")]).output();
+    command
 }
 
 #[cfg(test)]
