@@ -27,6 +27,8 @@
         <strong id="project-name"></strong>
         <span id="status" role="status"></span>
         <button data-open-folder data-t="folder.openAnother"></button>
+        <button id="open-history" data-t="history.title"></button>
+        <button id="open-save" data-t="save.open"></button>
       </header>
       <nav data-t-label="files.title">
         <h2 data-t="files.title"></h2>
@@ -48,5 +50,67 @@
         </div>
       </section>
     </div>
+
+    <dialog id="save-panel" class="panel" aria-labelledby="save-title">
+      <div class="heading">
+        <h2 id="save-title" data-t="save.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <p id="save-note"></p>
+      <form id="save-form">
+        <div id="save-fields">
+          <label for="version-message" data-t="save.message"></label>
+          <input id="version-message" required pattern=".*\S.*" maxlength="200" autocomplete="off" data-t-placeholder="save.example" />
+          <h3 data-t="save.files"></h3>
+          <ul id="save-files"></ul>
+          <button class="primary" data-t="save.confirm"></button>
+        </div>
+      </form>
+      <p id="save-problem" class="problem" role="alert"></p>
+    </dialog>
+
+    <dialog id="history" aria-labelledby="history-title">
+      <header>
+        <button data-close data-t="history.back"></button>
+        <h1 id="history-title"></h1>
+      </header>
+      <nav data-t-label="history.versions">
+        <ul id="versions"></ul>
+        <button id="more-versions" data-t="history.more" hidden></button>
+      </nav>
+      <main>
+        <p id="history-status" role="status"></p>
+        <div id="version" hidden>
+          <div class="heading">
+            <div>
+              <h2 id="version-name"></h2>
+              <span id="version-detail"></span>
+            </div>
+            <button id="restore" data-t="history.restore"></button>
+          </div>
+          <div class="choice" role="group" data-t-label="history.compare">
+            <button id="show-this" data-t="history.showThis"></button>
+            <button id="show-now" data-t="history.showNow"></button>
+          </div>
+          <p class="legend" data-t="history.legend"></p>
+          <div id="comparison"></div>
+        </div>
+      </main>
+    </dialog>
+
+    <dialog id="author" class="panel" aria-labelledby="author-title">
+      <div class="heading">
+        <h2 id="author-title" data-t="author.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <p data-t="author.why"></p>
+      <form id="author-form">
+        <label for="author-name" data-t="author.name"></label>
+        <input id="author-name" autofocus required pattern="[^&lt;&gt;]*[^&lt;&gt;\s][^&lt;&gt;]*" autocomplete="name" />
+        <label for="author-email" data-t="author.email"></label>
+        <input id="author-email" type="email" required autocomplete="email" />
+        <button class="primary" data-t="author.confirm"></button>
+      </form>
+    </dialog>
   </body>
 </html>

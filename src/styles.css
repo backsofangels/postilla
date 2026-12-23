@@ -21,6 +21,8 @@
 }
 
 body {
+  /* The styles of PDF.js allow dark colours on the root. */
+  color-scheme: light;
   margin: 0;
   height: 100vh;
   display: flex;
@@ -317,4 +319,254 @@ nav :focus-visible {
 #pdf-pages .page {
   margin: 16px auto;
   box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+}
+
+dialog {
+  color: inherit;
+  border: 0;
+  padding: 0;
+}
+
+dialog::backdrop {
+  background: rgb(27 32 48 / 30%);
+}
+
+dialog h1,
+dialog h2,
+dialog h3,
+dialog p {
+  margin: 0;
+}
+
+dialog h1 {
+  font-size: 16px;
+}
+
+dialog h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+dialog h3 {
+  font-size: 13px;
+}
+
+dialog p {
+  line-height: 1.4;
+}
+
+dialog[aria-busy="true"] {
+  cursor: progress;
+}
+
+dialog .problem {
+  padding: 12px;
+  background: #fbe4e4;
+  border: 1px solid #d99a9a;
+  border-radius: 8px;
+}
+
+dialog p:empty {
+  display: none;
+}
+
+.heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.heading button {
+  flex: none;
+}
+
+/* On the right, where the PDF is. */
+.panel {
+  width: min(440px, 100%);
+  height: 100%;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 20px;
+}
+
+.panel[open],
+.panel form,
+#save-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.panel input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  font: inherit;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+.panel label {
+  margin-bottom: -8px;
+}
+
+#save-files {
+  margin: -8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+#history {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  background: var(--ground);
+}
+
+#history[open] {
+  display: grid;
+  grid-template: 56px minmax(0, 1fr) / minmax(220px, 360px) minmax(0, 1fr);
+}
+
+#history header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+#history h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#history nav {
+  padding: 16px;
+}
+
+#versions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#history nav button {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#history nav button:hover {
+  border-color: var(--muted);
+}
+
+#history nav button[aria-current="true"] {
+  background: var(--selected);
+  border-color: var(--blue);
+}
+
+#history nav strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#history nav span,
+#version-detail,
+.legend {
+  color: var(--muted);
+}
+
+#more-versions {
+  margin-top: 8px;
+}
+
+#history main {
+  overflow: auto;
+  padding: 24px 40px;
+}
+
+#history-status {
+  max-width: 760px;
+  margin-bottom: 16px;
+}
+
+#history-status:not(.problem) {
+  padding: 12px;
+  background: #e7f4ef;
+  border: 1px solid #9fcabb;
+  border-radius: 8px;
+}
+
+#version {
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choice button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--blue);
+}
+
+#comparison details {
+  margin-bottom: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#comparison summary {
+  padding: 12px 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+#comparison details p {
+  padding: 0 16px 12px;
+  color: var(--muted);
+}
+
+#comparison .text {
+  padding: 4px 16px 16px;
+  font: 13px/1.75 "IBM Plex Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#comparison hr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px dashed var(--edge);
+}
+
+del {
+  color: #8a1c1c;
+  background: #fbe4e4;
+}
+
+ins {
+  color: #0b5a43;
+  background: #dcf2e8;
+  text-decoration: none;
 }

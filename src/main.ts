@@ -10,6 +10,7 @@ import { Autosave } from "./autosave";
 import { createState } from "./editor";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
+import { Versions } from "./versions";
 
 interface Entry {
   name: string;
@@ -264,12 +265,39 @@ async function discard() {
   });
 }
 
+/** Shows what is on disk after an attempt to go back to another version. */
+async function replaced() {
+  const file = current;
+  preview.resume();
+  await refreshFiles().catch(showProblem);
+  if (!file) return;
+  const text = await readFile(file.path).catch(() => undefined);
+  if (text === undefined) closeFile();
+  else if (text !== file.saved) showFile(file.path, text);
+  if (current) compile();
+}
+
+new Versions({
+  name: () => $("project-name").textContent!,
+  flush: async () => !current || current.flush(),
+  blocking,
+  pause: () => {
+    clearTimeout(compileTimer);
+    return preview.pause();
+  },
+  replaced,
+  say: (text) => ($("status").textContent = text),
+});
+
 document.documentElement.lang = language;
 for (const element of document.querySelectorAll<HTMLElement>("[data-t]")) {
   element.textContent = t(element.dataset.t as Key);
 }
 for (const element of document.querySelectorAll<HTMLElement>("[data-t-label]")) {
   element.ariaLabel = t(element.dataset.tLabel as Key);
+}
+for (const element of document.querySelectorAll<HTMLInputElement>("[data-t-placeholder]")) {
+  element.placeholder = t(element.dataset.tPlaceholder as Key);
 }
 for (const button of document.querySelectorAll<HTMLElement>("[data-open-folder]")) {
   button.onclick = openFolder;

@@ -1,7 +1,6 @@
 //! Turns the article into a PDF with the LaTeX programs installed on the computer.
 
 use std::collections::BTreeMap;
-use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -14,12 +13,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 
 use crate::project::{Error, resolve};
-
-/// macOS does not give apps the search path of the terminal.
-#[cfg(target_os = "macos")]
-const EXTRA_FOLDERS: &[&str] = &["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
-#[cfg(not(target_os = "macos"))]
-const EXTRA_FOLDERS: &[&str] = &[];
+use crate::tools::{plain, program, quiet, search_path};
 
 const MAX_PASSES: usize = 5;
 /// The files LaTeX writes for its own next pass.
@@ -45,19 +39,6 @@ fn find_engine(folders: &[PathBuf]) -> Option<Engine> {
         Some(folder) => Some(Engine::Distribution(folder.clone())),
         None => with("tectonic").map(|folder| Engine::Tectonic(program(folder, "tectonic"))),
     }
-}
-
-fn program(folder: &Path, name: &str) -> PathBuf {
-    folder.join(format!("{name}{EXE_SUFFIX}"))
-}
-
-/// Absolute folders only: a relative one could run a program found inside the project.
-fn search_path() -> Vec<PathBuf> {
-    let path = env::var_os("PATH").unwrap_or_default();
-    env::split_paths(&path)
-        .chain(EXTRA_FOLDERS.iter().map(PathBuf::from))
-        .filter(|folder| folder.is_absolute())
-        .collect()
 }
 
 fn source(file: &Path) -> String {
@@ -133,15 +114,6 @@ fn mirror_folders(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Windows tools do not understand the `\\?\` form that `canonicalize` returns.
-fn plain(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => format!(r"\\{rest}").into(),
-        None => text.strip_prefix(r"\\?\").unwrap_or(&text).into(),
-    }
 }
 
 /// Every file below `folder`, except in hidden folders.
@@ -433,34 +405,17 @@ fn relative(root: &Path, file: &Path) -> Result<String, Error> {
 
 fn prepare(command: &mut Command) -> &mut Command {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    command.env("PATH", env::join_paths(search_path()).unwrap_or_default());
     // Keeps messages on one line in the log.
     command.env("max_print_line", "1000");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Otherwise Windows prefers a program with the right name inside the project.
-        command.env("NoDefaultCurrentDirectoryInExePath", "1");
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
-    command
+    quiet(command)
 }
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// LaTeX starts other programs: they must stop too.
 fn kill_tree(id: u32) {
     #[cfg(windows)]
-    let _ = {
-        use std::os::windows::process::CommandExt;
-        Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &id.to_string()])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-    };
+    let _ = quiet(Command::new("taskkill").args(["/T", "/F", "/PID", &id.to_string()])).output();
     #[cfg(unix)]
     let _ = Command::new("kill").args(["-KILL", "--", &format!("-{id}")]).output();
 }
@@ -468,6 +423,7 @@ fn kill_tree(id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env::consts::EXE_SUFFIX;
     use tempfile::TempDir;
 
     const DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}x\\end{document}\n";
