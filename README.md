@@ -1,38 +1,59 @@
 # Postilla
 
-Editor LaTeX per il computer (Windows, Linux e macOS), pensato per i gruppi di ricerca che scrivono articoli a più mani, anche con persone che non conoscono Git.
+[![Licenza: Apache 2.0](https://img.shields.io/badge/licenza-Apache%202.0-blue)](LICENSE)
+![Stato: prototipo](https://img.shields.io/badge/stato-prototipo-orange)
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 
-Il progetto resta un normale repository Git: nessun formato proprietario e nessun server di Postilla. Nell'interfaccia, però, si parla di versioni e cronologia, non di Git.
+Editor LaTeX per il computer, open source, con cui un gruppo di ricerca può scrivere un articolo a più mani attraverso un repository Git, anche se qualcuno Git non lo conosce.
 
-> **Stato: prototipo.** Si può scrivere, vedere il PDF, tenere le versioni e sincronizzarle con i collaboratori. Il collegamento al repository condiviso va ancora preparato con Git. Finora è stato provato solo su Windows.
+Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sotto c'è un normale repository Git, che i colleghi più tecnici possono continuare a usare dal terminale. La compilazione avviene sul computer e non serve un server di Postilla.
 
-## Che cosa fa oggi
+![La finestra di Postilla: i file del progetto, il testo LaTeX con un commento a margine e il PDF](docs/schermata.png)
 
-- **Scrittura.** Apre una cartella, mostra i file e salva da solo. Se un altro programma ha cambiato il file, si ferma invece di sovrascriverlo.
-- **Ricerca.** Cerca e sostituisce nel file aperto (Ctrl+F) e in tutto il progetto (Ctrl+Shift+F). La sostituzione nel progetto si può annullare.
-- **File.** Crea, rinomina e aggiunge file e cartelle. Quelli eliminati finiscono nel cestino del computer. Dopo una rinomina, mostra dove il progetto usa ancora il vecchio nome.
-- **Suggerimenti.** Mentre si scrive propone comandi, ambienti, riferimenti, file e citazioni, che si trovano anche per autore o titolo.
-- **PDF.** Compila sul computer dopo ogni salvataggio e mostra il PDF accanto al testo. Gli errori di LaTeX sono spiegati in parole semplici, con file e riga.
-- **Versioni.** Salva una versione con un nome, confronta le versioni parola per parola e torna a una versione precedente. Tornare indietro aggiunge una versione nuova: la storia non viene mai riscritta.
-- **Sincronizzazione.** Riceve le modifiche dei collaboratori e invia le proprie, con gli accessi Git già presenti sul computer. Unisce i testi frase per frase.
-- **Scelta del testo.** Se due persone hanno cambiato la stessa frase, mostra le due versioni e un'anteprima del risultato. Fino alla conferma i file non cambiano, e si può decidere più tardi.
-- **Commenti.** Si seleziona un testo e si preme "Commenta": il commento sta a margine, accanto alle sue parole, con le risposte. Arriva agli altri con la sincronizzazione e non entra nei file LaTeX.
-- **Lingue.** Interfaccia in italiano e in inglese.
+## Stato del progetto
 
-## Che cosa serve
+Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere che:
 
-- **Git** 2.38 o successivo, per le versioni e la sincronizzazione. Con Git 2.28 funzionano solo le versioni.
-- **Un programma LaTeX**, per il PDF: TeX Live o [MiKTeX](https://miktex.org/download), oppure [Tectonic](https://tectonic-typesetting.github.io/). Se ce n'è più di uno, Tectonic è la riserva.
+- non ci sono pacchetti da scaricare: si avvia dal codice;
+- è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
+- il repository condiviso va clonato o collegato con Git, perché l'app non lo fa ancora;
+- la sincronizzazione è stata provata con repository locali, non ancora con GitHub o servizi simili.
+
+## Funzionalità
+
+### Scrittura
+
+- Salvataggio automatico. Se un altro programma ha cambiato il file, Postilla si ferma e chiede che cosa fare.
+- Ricerca e sostituzione nel file (`Ctrl+F`) e in tutto il progetto (`Ctrl+Shift+F`).
+- Suggerimenti per comandi, ambienti, etichette, file e citazioni. Le citazioni si trovano anche per autore o titolo.
+- Creazione, rinomina ed eliminazione dei file. Quelli eliminati vanno nel cestino del sistema.
+
+### PDF
+
+- Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
+- Errori di LaTeX spiegati in parole semplici, con il file e la riga.
+
+### Versioni e collaborazione
+
+- Versioni con un nome, confrontabili parola per parola. Tornare a una versione precedente ne crea una nuova.
+- Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
+- Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
+- Commenti a margine con risposte, conservati fuori dai file LaTeX.
+
+L'interfaccia è in italiano e in inglese.
+
+## Requisiti
+
+| Programma | A cosa serve | Note |
+|---|---|---|
+| [Git](https://git-scm.com/) 2.38 o successivo | Versioni e sincronizzazione | Con Git 2.28 funzionano solo le versioni |
+| TeX Live, [MiKTeX](https://miktex.org/download) o [Tectonic](https://tectonic-typesetting.github.io/) | PDF | Tectonic viene usato solo se mancano gli altri due |
 
 Con Tectonic, gli articoli che usano `biblatex` richiedono anche `biber`, da installare a parte.
 
-## Avviare Postilla dal codice
+## Avvio dal codice
 
-Non ci sono ancora pacchetti da scaricare. Servono:
-
-- Node.js 24, oppure 22 a partire dalla 22.12
-- Rust, da [rustup.rs](https://rustup.rs)
-- i [prerequisiti di Tauri 2](https://v2.tauri.app/start/prerequisites/) per il proprio sistema
+Servono Node.js 24 (oppure 22, dalla 22.12), Rust installato con [rustup](https://rustup.rs) e i [prerequisiti di Tauri 2](https://v2.tauri.app/start/prerequisites/) per il proprio sistema.
 
 ```sh
 git clone https://github.com/backsofangels/postilla.git
@@ -43,45 +64,74 @@ npm run tauri dev
 
 Il primo avvio compila la parte in Rust e può richiedere qualche minuto.
 
-## Test
+### Aprire un progetto condiviso
 
 ```sh
-npm test
-cd src-tauri
-cargo test
+git clone <indirizzo-del-repository>
 ```
 
-I test che usano programmi LaTeX veri sono esclusi. Per eseguirli servono TeX Live o MiKTeX, e Tectonic:
+Poi si apre la cartella da Postilla. "Sincronizza" usa gli accessi già configurati in Git su quel computer.
 
-```sh
-cargo test -- --include-ignored
+## Come tratta il repository
+
+- Ogni versione è un commit. La storia non viene riscritta e l'invio non è mai forzato.
+- I conflitti si calcolano prima di toccare i file del progetto.
+- I file prodotti da LaTeX stanno nella cache dell'app, fuori dal progetto.
+- I commenti sono file JSON nella cartella `postille/`, uno per messaggio. Il [formato è documentato](docs/POSTILLE.md) e leggibile da altri programmi.
+
+La corrispondenza tra le parole dell'interfaccia e le operazioni di Git è in [`docs/GIT-SENZA-GIT.md`](docs/GIT-SENZA-GIT.md).
+
+## Architettura
+
+L'interfaccia è in TypeScript, con [CodeMirror 6](https://codemirror.net/) per l'editor e [PDF.js](https://mozilla.github.io/pdf.js/) per l'anteprima. Chiama i comandi [Tauri 2](https://v2.tauri.app/) scritti in Rust, che leggono i file e avviano i programmi Git e LaTeX installati sul computer.
+
+```text
+src/                    interfaccia
+  i18n/                 testi in italiano e in inglese
+src-tauri/src/
+  project.rs, files.rs  lettura, salvataggio e gestione dei file
+  search.rs             ricerca nel progetto
+  symbols.rs            etichette e citazioni per i suggerimenti
+  compile.rs            compilazione LaTeX
+  versions.rs           versioni e confronti
+  versions/             sincronizzazione e conflitti
+  comments.rs           commenti
+docs/                   formato dei commenti, tappe, corrispondenza con Git
+design/                 bozzetti
 ```
 
-## Com'è fatto
+## Sviluppo
 
-| Parte | Tecnologia |
-|---|---|
-| App | [Tauri 2](https://v2.tauri.app/), Rust |
-| Interfaccia | TypeScript |
-| Editor | [CodeMirror 6](https://codemirror.net/) |
-| Anteprima | [PDF.js](https://mozilla.github.io/pdf.js/) |
-| Versioni | il Git installato sul computer |
+| Comando | Cartella | Che cosa fa |
+|---|---|---|
+| `npm run tauri dev` | radice | Avvia l'app e aggiorna l'interfaccia a ogni modifica |
+| `npm run build` | radice | Controlla i tipi e prepara l'interfaccia |
+| `npm test` | radice | Test dell'interfaccia |
+| `cargo test` | `src-tauri` | Test della parte in Rust |
+| `cargo test -- --include-ignored` | `src-tauri` | Aggiunge i test con i programmi LaTeX veri |
 
-- [`PRODUCT.md`](PRODUCT.md): a chi serve e perché
-- [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md): le tappe del prototipo
-- [`docs/GIT-SENZA-GIT.md`](docs/GIT-SENZA-GIT.md): le parole dell'interfaccia e che cosa fa Git
-- [`docs/POSTILLE.md`](docs/POSTILLE.md): il formato dei commenti
-- [`design/`](design): i bozzetti
+L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 
 ## Prossimi passi
 
-Vengono ora le modifiche degli altri mostrate a margine, le varianti e il collegamento a un progetto condiviso senza usare Git.
+- Modifiche degli altri mostrate a margine
+- Varianti di un articolo
+- Accesso a GitHub e inviti dall'app
+- Passaggio dal testo al punto corrispondente del PDF, con SyncTeX
+
+Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).
 
 ## Contribuire
 
-- Si lavora con gitflow: le modifiche partono da `develop`, in un branch `feature/...`.
-- I messaggi di commit sono in inglese e seguono [Conventional Commits](https://www.conventionalcommits.org/).
+Segnalazioni e proposte passano dalle [issue](https://github.com/backsofangels/postilla/issues). Per il codice:
+
+1. Si parte da `develop`, con un branch `feature/<nome>`.
+2. I messaggi di commit sono in inglese e seguono [Conventional Commits](https://www.conventionalcommits.org/).
+3. I test devono passare e i testi nuovi dell'interfaccia vanno aggiunti in entrambe le lingue.
+4. Le dipendenze devono avere una licenza compatibile con Apache 2.0. La GPL, per esempio, è esclusa.
+
+[`PRODUCT.md`](PRODUCT.md) spiega a chi serve Postilla e perché.
 
 ## Licenza
 
-[Apache 2.0](LICENSE).
+[Apache 2.0](LICENSE)
