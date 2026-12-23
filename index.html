@@ -29,6 +29,7 @@
         <button data-open-folder data-t="folder.openAnother"></button>
         <button id="open-history" data-t="history.title"></button>
         <button id="open-save" data-t="save.open"></button>
+        <button id="open-sync" class="primary" data-t="sync.open"></button>
       </header>
       <nav data-t-label="files.title">
         <h2 data-t="files.title"></h2>
@@ -152,6 +153,29 @@
           <div id="comparison"></div>
         </div>
       </main>
+    </dialog>
+
+    <dialog id="sync" class="panel" aria-labelledby="sync-title">
+      <div id="sync-content">
+        <div class="heading">
+          <h2 id="sync-title" data-t="sync.open"></h2>
+          <button id="sync-close" data-close data-t="panel.close"></button>
+        </div>
+        <p id="sync-place"></p>
+        <form id="sync-form">
+          <div id="sync-fields">
+            <p data-t="sync.explain"></p>
+            <p id="sync-note"></p>
+            <label for="sync-message" data-t="save.message"></label>
+            <input id="sync-message" required pattern=".*\S.*" maxlength="200" autocomplete="off" data-t-placeholder="save.example" />
+            <h3 data-t="save.files"></h3>
+            <ul id="sync-files"></ul>
+            <button class="primary" data-t="sync.open"></button>
+          </div>
+        </form>
+      </div>
+      <p id="sync-status" role="status"></p>
+      <button id="sync-stop" data-t="sync.stop" hidden></button>
     </dialog>
 
     <dialog id="author" class="panel" aria-labelledby="author-title">

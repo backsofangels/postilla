@@ -1,6 +1,8 @@
 //! Versions of the project, kept in a normal Git repository by the Git installed on the computer.
 //! Nothing here rewrites history: going back to a version adds a new one.
 
+mod sync;
+
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -11,7 +13,8 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::project::{Error, resolve};
-use crate::tools::{plain, program, quiet, search_path};
+use crate::tools::{Runner, plain, program, quiet, search_path};
+pub use sync::Synced;
 
 const PAGE: usize = 100;
 const MAX_FIRST_FILES: usize = 5000;
@@ -26,15 +29,19 @@ const IGNORED: &str = "*.aux\n*.bcf\n*.blg\n*.fdb_latexmk\n*.fls\n*.run.xml\n*.s
 /// two words. In the C locale accented letters belong to words.
 const WORD: &str = r"[ \t]*(\\[a-zA-Z]+|[^[:space:][:punct:]]+|[[:punct:]])";
 
-/// One Git operation at a time.
+/// One Git operation at a time. Only the exchanges with other computers can be stopped.
 #[derive(Default)]
-pub struct Versions(Mutex<()>);
+pub struct Versions {
+    turn: Mutex<()>,
+    network: Runner,
+}
 
 pub struct Repository<'a> {
     git: PathBuf,
     folder: PathBuf,
     /// Where `folder` is in its repository: `None` without a repository, empty at the top.
     prefix: Option<String>,
+    network: &'a Runner,
     _turn: MutexGuard<'a, ()>,
 }
 
@@ -99,12 +106,16 @@ pub struct Comparison {
 }
 
 impl Versions {
+    pub fn stop(&self) {
+        self.network.stop();
+    }
+
     /// `root` must be canonical.
     pub fn open(&self, root: &Path) -> Result<Repository<'_>, Error> {
-        let turn = self.0.lock().unwrap();
+        let turn = self.turn.lock().unwrap();
         let git =
             search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
-        let mut repository = Repository { git, folder: plain(root), prefix: None, _turn: turn };
+        let mut repository = Repository { git, folder: plain(root), prefix: None, network: &self.network, _turn: turn };
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
@@ -146,7 +157,7 @@ fn check_id(id: &str) -> Result<(), Error> {
 }
 
 impl Repository<'_> {
-    fn output(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, Error> {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.git);
         for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
             command.env_remove(name);
@@ -162,7 +173,11 @@ impl Repository<'_> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = quiet(&mut command).spawn()?;
+        command
+    }
+
+    fn output(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, Error> {
+        let mut child = quiet(&mut self.command(args)).spawn()?;
         // Git reads all of this before it answers, so writing first cannot block.
         if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
             let _ = stdin.write_all(input);
@@ -226,6 +241,12 @@ impl Repository<'_> {
                 _ => Kind::Modified,
             };
             changes.push(Change { path, old: None, kind });
+        }
+        if changes.iter().any(|c| c.kind == Kind::Modified) {
+            // Status also counts files where only the line endings differ, but no version can hold that.
+            let args = ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", "HEAD", "--", "."];
+            let real: HashSet<_> = parts(&self.run(&args)?).into_iter().collect();
+            changes.retain(|c| c.kind != Kind::Modified || real.contains(&c.path));
         }
         Ok((changes, separate))
     }
@@ -533,10 +554,10 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    struct Project {
+    pub struct Project {
         _temp: TempDir,
-        root: PathBuf,
-        versions: Versions,
+        pub root: PathBuf,
+        pub versions: Versions,
     }
 
     impl Project {
@@ -552,36 +573,36 @@ mod tests {
             project
         }
 
-        fn started() -> Self {
+        pub fn started() -> Self {
             let project = Self::new();
             project.save("Inizio");
             project
         }
 
-        fn open(&self) -> Repository<'_> {
+        pub fn open(&self) -> Repository<'_> {
             self.versions.open(&self.root).unwrap()
         }
 
-        fn save(&self, message: &str) {
+        pub fn save(&self, message: &str) {
             let author = Author { name: "Anna Rossi".into(), email: "anna@example.org".into() };
             self.open().save(message, Some(author)).unwrap();
         }
 
-        fn git(&self, args: &[&str]) -> String {
+        pub fn git(&self, args: &[&str]) -> String {
             text(&self.open().run(args).unwrap())
         }
 
-        fn write(&self, path: &str, text: &str) {
+        pub fn write(&self, path: &str, text: &str) {
             let file = self.root.join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, text).unwrap();
         }
 
-        fn read(&self, path: &str) -> Option<String> {
+        pub fn read(&self, path: &str) -> Option<String> {
             Some(fs::read_to_string(self.root.join(path)).ok()?.replace("\r\n", "\n"))
         }
 
-        fn messages(&self) -> Vec<String> {
+        pub fn messages(&self) -> Vec<String> {
             self.open().list(0).unwrap().into_iter().map(|v| v.message).collect()
         }
 
@@ -589,17 +610,54 @@ mod tests {
             self.open().list(0).unwrap().into_iter().find(|v| v.message == message).unwrap().id
         }
 
-        fn clean(&self) -> bool {
+        pub fn clean(&self) -> bool {
             self.open().unsaved().unwrap().0.is_empty()
         }
 
-        fn hook(&self, script: &str) {
-            let hook = self.root.join(".git/hooks/pre-commit");
-            fs::create_dir_all(hook.parent().unwrap()).unwrap();
-            fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-            #[cfg(unix)]
-            fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        pub fn hook(&self, name: &str, text: &str) {
+            script(&self.root.join(".git/hooks").join(name), text);
         }
+
+        /// A path next to the project.
+        pub fn outside(&self, path: &str) -> String {
+            plain(&self.root.parent().unwrap().join(path)).to_string_lossy().into_owned()
+        }
+
+        pub fn empty() -> Self {
+            let project = Self::new();
+            fs::remove_dir_all(&project.root).unwrap();
+            fs::create_dir(&project.root).unwrap();
+            project
+        }
+
+        pub fn git_init(&self) {
+            self.git(&["init", "-q", "-b", "main"]);
+        }
+
+        /// The same project, opened from one of its folders.
+        pub fn inner(&self, folder: &str) -> Self {
+            Self { _temp: TempDir::new().unwrap(), root: self.root.join(folder), versions: Versions::default() }
+        }
+    }
+
+    pub fn script(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn line_endings_alone_are_not_a_change() {
+        let project = Project::started();
+        project.git(&["config", "core.autocrlf", "true"]);
+        project.write("main.tex", "Uno due tre.\r\n");
+        assert!(project.clean());
+        assert!(matches!(project.open().save("Vuota", None), Err(Error::NoChanges)));
+        project.write("capitoli/metodo.tex", "Altro.\n");
+        assert_eq!(project.open().status().unwrap().changes.len(), 1);
+        project.save("Metodo");
+        assert!(project.clean());
     }
 
     #[test]
@@ -665,7 +723,7 @@ mod tests {
         project.write("main.tex", "Seconda\n");
         project.write("nuovo.tex", "Nuovo\n");
         project.save("Seconda");
-        project.hook("exit 1");
+        project.hook("pre-commit", "exit 1");
         let first = project.id("Inizio");
         assert_eq!(project.open().restore(&first, "Torna", "-", None), Err(Error::GitRefused));
         assert_eq!(project.read("main.tex").unwrap(), "Seconda\n");

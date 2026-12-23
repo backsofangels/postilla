@@ -4,7 +4,7 @@
 |---|---|
 | Salvataggio automatico | salvataggio dei file su disco |
 | Salva versione | commit |
-| Sincronizza | commit, fetch, merge, push |
+| Sincronizza | commit, fetch, merge (con `merge-tree`, prima di toccare i file), push |
 | Torna a questa versione | nuovo commit con il contenuto precedente |
 | Scegli il testo | risoluzione dei conflitti, frase per frase |
 | Principale | ramo principale |

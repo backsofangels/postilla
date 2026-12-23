@@ -4,7 +4,7 @@ Editor LaTeX per il computer (Windows, Linux e macOS), pensato per i gruppi di r
 
 Il progetto resta un normale repository Git: nessun formato proprietario e nessun server di Postilla. Nell'interfaccia, però, si parla di versioni e cronologia, non di Git.
 
-> **Stato: prototipo.** Si può scrivere, vedere il PDF e tenere le versioni. La sincronizzazione con i collaboratori non c'è ancora. Finora è stato provato solo su Windows.
+> **Stato: prototipo.** Si può scrivere, vedere il PDF, tenere le versioni e sincronizzarle con i collaboratori. Il collegamento al repository condiviso va ancora preparato con Git. Finora è stato provato solo su Windows.
 
 ## Che cosa fa oggi
 
@@ -14,11 +14,12 @@ Il progetto resta un normale repository Git: nessun formato proprietario e nessu
 - **Suggerimenti.** Mentre si scrive propone comandi, ambienti, riferimenti, file e citazioni, che si trovano anche per autore o titolo.
 - **PDF.** Compila sul computer dopo ogni salvataggio e mostra il PDF accanto al testo. Gli errori di LaTeX sono spiegati in parole semplici, con file e riga.
 - **Versioni.** Salva una versione con un nome, confronta le versioni parola per parola e torna a una versione precedente. Tornare indietro aggiunge una versione nuova: la storia non viene mai riscritta.
+- **Sincronizzazione.** Riceve le modifiche dei collaboratori e invia le proprie, con gli accessi Git già presenti sul computer. Se due persone hanno cambiato lo stesso testo, si ferma senza toccare i file.
 - **Lingue.** Interfaccia in italiano e in inglese.
 
 ## Che cosa serve
 
-- **Git** 2.28 o successivo, per le versioni.
+- **Git** 2.38 o successivo, per le versioni e la sincronizzazione. Con Git 2.28 funzionano solo le versioni.
 - **Un programma LaTeX**, per il PDF: TeX Live o [MiKTeX](https://miktex.org/download), oppure [Tectonic](https://tectonic-typesetting.github.io/). Se ce n'è più di uno, Tectonic è la riserva.
 
 Con Tectonic, gli articoli che usano `biblatex` richiedono anche `biber`, da installare a parte.
@@ -71,7 +72,7 @@ cargo test -- --include-ignored
 
 ## Prossimi passi
 
-La tappa 4 è la sincronizzazione con un repository condiviso. Poi vengono la scelta del testo nei conflitti, i commenti a margine e le varianti.
+Vengono ora la scelta del testo nei conflitti, i commenti a margine e le varianti.
 
 ## Contribuire
 

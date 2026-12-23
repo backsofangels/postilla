@@ -388,11 +388,14 @@ dialog p:empty {
   max-height: none;
   margin: 0 0 0 auto;
   padding: 20px;
+  overflow-wrap: anywhere;
 }
 
 .panel[open],
 .panel form,
-#save-fields {
+#save-fields,
+#sync-content,
+#sync-fields {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -412,7 +415,8 @@ dialog p:empty {
   margin-bottom: -8px;
 }
 
-#save-files {
+#save-files,
+#sync-files {
   margin: -8px 0 0;
   padding: 0;
   list-style: none;

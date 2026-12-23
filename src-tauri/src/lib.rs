@@ -16,7 +16,7 @@ use symbols::Symbols;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-use versions::{Author, Change, Comparison, Status, Version, Versions};
+use versions::{Author, Change, Comparison, Status, Synced, Version, Versions};
 
 /// The open project folder. Only the folder dialog can change it, so the web
 /// side cannot reach files the user did not choose.
@@ -199,6 +199,27 @@ fn restore_version(
     versions.open(&root.get()?)?.restore(id, message, before, author)
 }
 
+#[tauri::command(async)]
+fn sync_place(root: State<Root>, versions: State<Versions>) -> Result<String, Error> {
+    versions.open(&root.get()?)?.place()
+}
+
+#[tauri::command(async)]
+fn sync(
+    root: State<Root>,
+    versions: State<Versions>,
+    message: &str,
+    joined: &str,
+    author: Option<Author>,
+) -> Result<Synced, Error> {
+    versions.open(&root.get()?)?.sync(message, joined, author)
+}
+
+#[tauri::command(async)]
+fn stop_sync(versions: State<Versions>) {
+    versions.stop();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -230,13 +251,17 @@ pub fn run() {
             list_versions,
             version_changes,
             compare_file,
-            restore_version
+            restore_version,
+            sync_place,
+            sync,
+            stop_sync
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Postilla")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<Compiler>().stop();
+                app.state::<Versions>().stop();
             }
         });
 }
