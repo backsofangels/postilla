@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { explain, type Key, language, t } from "./i18n";
+import { $, busy } from "./window";
 
 interface Change {
   path: string;
@@ -39,15 +40,12 @@ interface Project {
   name: () => string;
   /** Writes the open text to disk. False if it cannot. */
   flush: () => Promise<boolean>;
-  blocking: (work: () => Promise<void>) => Promise<void>;
   /** Stops what reads the files, until `replaced`. */
   pause: () => Promise<void>;
   /** The files on disk may be other ones now. */
   replaced: () => Promise<void>;
   say: (text: string) => void;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const PAGE = 100;
 /** Files shown at once: the others open with a click. */
@@ -70,9 +68,6 @@ export class Versions {
   constructor(private project: Project) {
     $("open-save").onclick = () => this.#openSave();
     $("open-history").onclick = () => this.#openHistory();
-    for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]")) {
-      button.onclick = () => button.closest("dialog")!.close();
-    }
     $("save-form").onsubmit = (event) => {
       event.preventDefault();
       this.#saveVersion();
@@ -112,7 +107,7 @@ export class Versions {
 
   async #saveVersion() {
     const message = $<HTMLInputElement>("version-message").value.trim();
-    await this.#busy(this.#save, async () => {
+    await busy(this.#save, async () => {
       try {
         const done = await this.#withAuthor((author) => invoke("save_version", { message, author }));
         if (!done) return;
@@ -215,7 +210,7 @@ export class Versions {
   async #restore() {
     const version = this.#selected;
     if (!version) return;
-    await this.#busy(this.#history, async () => {
+    await busy(this.#history, async () => {
       const name = version.message;
       // The reason is in the window behind.
       if (!(await this.project.flush())) return this.#history.close();
@@ -270,25 +265,6 @@ export class Versions {
       document.body.inert = false;
       this.#author.showModal();
     });
-  }
-
-  /** Nothing can be clicked, not even Esc, until the operation ends. */
-  async #busy(dialog: HTMLDialogElement, work: () => Promise<void>) {
-    if (document.body.inert) return;
-    const focused = document.activeElement as HTMLElement | null;
-    const stay = (event: Event) => event.preventDefault();
-    dialog.addEventListener("cancel", stay);
-    dialog.ariaBusy = "true";
-    // An open dialog does not follow the inert body.
-    dialog.inert = true;
-    try {
-      await this.project.blocking(work);
-    } finally {
-      dialog.removeEventListener("cancel", stay);
-      dialog.ariaBusy = "false";
-      dialog.inert = false;
-      if (dialog.open) focused?.focus();
-    }
   }
 
   #say(text: string, problem = false) {
