@@ -14,4 +14,4 @@ Utenti principali: gruppi di ricerca. Leggi `PRODUCT.md`, `docs/PRIMO-PROTOTIPO.
 - Mai perdere testo: niente `reset --hard`, `push --force` o riscrittura della storia.
 - Le stringhe dell'interfaccia stanno in file di traduzione (italiano e inglese) fin dall'inizio.
 - Lavora una tappa alla volta. A fine tappa l'app deve avviarsi e i test passare.
-- La licenza non è ancora decisa: non aggiungere un file LICENSE senza chiederlo.
+- La licenza è Apache 2.0: niente dipendenze con licenze incompatibili, per esempio GPL.

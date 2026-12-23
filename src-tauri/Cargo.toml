@@ -3,6 +3,7 @@ name = "postilla"
 version = "0.1.0"
 description = "Editor LaTeX con collaborazione via Git"
 edition = "2024"
+license = "Apache-2.0"
 
 [lib]
 # On Windows the library and the binary cannot share a name.

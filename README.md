@@ -77,4 +77,4 @@ La tappa 4 è la sincronizzazione con un repository condiviso. Poi vengono la sc
 
 ## Licenza
 
-Non è ancora stata scelta.
+[Apache 2.0](LICENSE).
