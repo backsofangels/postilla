@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { withAuthor } from "./author";
+import { chooseTexts, type Conflict, type Picks } from "./conflicts";
 import { explain, t } from "./i18n";
 import { $, busy } from "./window";
 import { fileList, type Status } from "./versions";
@@ -8,7 +9,9 @@ interface Synced {
   saved: boolean;
   received: string[];
   sent: boolean;
-  conflicts: string[];
+  conflicts: Conflict[];
+  /** The two versions the conflicts come from. */
+  between: [string, string] | null;
   inTheWay: string[];
   problem: string | null;
 }
@@ -58,10 +61,11 @@ export class Sync {
     }
   }
 
-  async #run() {
+  /** With the texts chosen by the user, when there are any. */
+  async #run(resolution?: { mine: string; theirs: string; picks: Picks[] }): Promise<void> {
     let result: Synced | undefined;
     let failure = "";
-    const values = { message: this.#message.value.trim(), joined: t("sync.joinedMessage") };
+    const values = { message: this.#message.value.trim(), joined: t("sync.joinedMessage"), resolution };
     const work = async () => {
       const stop = $("sync-stop");
       this.#say(t("sync.running"));
@@ -85,6 +89,11 @@ export class Sync {
     if (result?.saved) $("sync-fields").hidden = true;
     this.#say(failure || (result ? report(result) : ""), !!failure || (!!result && !finished(result)));
     $("sync-close").focus();
+    if (result?.between && !failure) {
+      const [mine, theirs] = result.between;
+      const picks = await chooseTexts(result.conflicts);
+      if (picks) return this.#run({ mine, theirs, picks });
+    }
     if (result && finished(result)) this.project.say(t("status.synced"));
   }
 
@@ -104,7 +113,7 @@ function report(result: Synced) {
   const parts: string[] = [];
   if (received.length) parts.push(t("sync.received", { files: names(received) }));
   if (sent) parts.push(t("sync.sent"));
-  if (conflicts.length) parts.push(t("sync.conflict", { files: names(conflicts) }));
+  if (conflicts.length) parts.push(t("sync.conflict", { files: names(conflicts.map(({ path }) => path)) }));
   if (inTheWay.length) parts.push(t("sync.inTheWay", { files: names(inTheWay) }));
   if (problem) parts.push(explain(problem));
   if (finished(result)) return parts.join(" ") || t("sync.same");
