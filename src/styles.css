@@ -398,7 +398,8 @@ dialog p:empty {
   gap: 16px;
 }
 
-.panel input {
+.panel input:not([type="checkbox"]),
+.panel select {
   width: 100%;
   height: 36px;
   padding: 0 10px;
@@ -569,4 +570,163 @@ ins {
   color: #0b5a43;
   background: #dcf2e8;
   text-decoration: none;
+}
+
+.tools {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+nav .tools button {
+  color: var(--blue);
+}
+
+nav li {
+  position: relative;
+}
+
+nav li > button:first-child,
+nav summary {
+  padding-right: 32px;
+}
+
+nav button.more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  padding: 7px 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Next to the text, not over it. */
+#search-panel {
+  position: fixed;
+  z-index: 1;
+  inset: 56px 0 0 auto;
+  width: calc((100% - 208px) / 2);
+  height: auto;
+  background: #fff;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+}
+
+#search-results,
+#search-results ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#search-results h3 {
+  margin: 8px 0 4px;
+}
+
+#search-results button {
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  border: 0;
+  text-align: left;
+  font: 12px/1.6 "IBM Plex Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+#search-results button:hover {
+  background: var(--ground);
+}
+
+mark,
+.cm-searchMatch {
+  color: inherit;
+  background: #fff1b8;
+}
+
+.cm-editor .cm-searchMatch-selected {
+  background: #ffd24d;
+}
+
+.cm-editor .cm-panels {
+  color: inherit;
+  background: var(--ground);
+  border-bottom: 1px solid var(--line);
+}
+
+.find {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+.find div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.find input:not([type="checkbox"]) {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  font: 13px "IBM Plex Mono", monospace;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+.find button {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.find label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.find .count {
+  color: var(--muted);
+}
+
+.cm-editor .cm-tooltip {
+  background: #fff;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+}
+
+.cm-editor .cm-tooltip-autocomplete > ul {
+  font: 13px/1.6 "IBM Plex Mono", monospace;
+}
+
+.cm-editor .cm-tooltip-autocomplete > ul > li {
+  padding: 3px 10px;
+}
+
+.cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  color: inherit;
+  background: var(--selected);
+}
+
+.cm-editor .cm-completionDetail {
+  color: var(--muted);
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+.cm-editor .cm-completionInfo {
+  padding: 8px 10px;
+  line-height: 1.4;
 }

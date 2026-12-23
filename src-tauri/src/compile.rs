@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 
-use crate::project::{Error, resolve};
+use crate::project::{Error, relative, resolve, walk};
 use crate::tools::{plain, program, quiet, search_path};
 
 const MAX_PASSES: usize = 5;
@@ -114,18 +114,6 @@ fn mirror_folders(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Every file below `folder`, except in hidden folders.
-fn walk(folder: &Path, visit: &mut impl FnMut(&Path)) {
-    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let Ok(kind) = item.file_type() else { continue };
-        if kind.is_file() {
-            visit(&item.path());
-        } else if kind.is_dir() && !item.file_name().to_string_lossy().starts_with('.') {
-            walk(&item.path(), visit);
-        }
-    }
 }
 
 fn hash(value: impl Hash) -> u64 {
@@ -396,11 +384,6 @@ fn joined(prefix: &str, path: &Path) -> OsString {
     let mut text = OsString::from(prefix);
     text.push(path);
     text
-}
-
-fn relative(root: &Path, file: &Path) -> Result<String, Error> {
-    let path = file.strip_prefix(root).map_err(|_| Error::Outside)?;
-    Ok(path.to_string_lossy().replace('\\', "/"))
 }
 
 fn prepare(command: &mut Command) -> &mut Command {

@@ -1,5 +1,8 @@
 mod compile;
+mod files;
 mod project;
+mod search;
+mod symbols;
 mod tools;
 mod versions;
 
@@ -8,6 +11,8 @@ use std::sync::Mutex;
 
 use compile::{Compiler, Outcome};
 use project::{Entry, Error};
+use search::{Found, LastReplacement, Replaced};
+use symbols::Symbols;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -54,6 +59,56 @@ fn save_file(root: State<Root>, path: &str, text: &str, expected: &str) -> Resul
 #[tauri::command(async)]
 fn save_copy(root: State<Root>, path: &str, text: &str) -> Result<String, Error> {
     project::save_copy(&root.get()?, path, text)
+}
+
+#[tauri::command(async)]
+fn create_item(root: State<Root>, folder: &str, name: &str, is_folder: bool) -> Result<String, Error> {
+    files::create(&root.get()?, folder, name, is_folder)
+}
+
+#[tauri::command(async)]
+fn rename_item(root: State<Root>, path: &str, name: &str) -> Result<String, Error> {
+    files::rename(&root.get()?, path, name)
+}
+
+#[tauri::command(async)]
+fn remove_item(root: State<Root>, path: &str) -> Result<(), Error> {
+    files::remove(&root.get()?, path)
+}
+
+/// The user picks the files here, so the web side cannot reach the rest of the computer.
+#[tauri::command(async)]
+fn add_files(window: WebviewWindow, root: State<Root>, folder: &str) -> Result<Vec<String>, Error> {
+    let picked = window.dialog().file().set_parent(&window).blocking_pick_files().unwrap_or_default();
+    let sources: Result<Vec<_>, _> = picked.into_iter().map(|file| file.into_path().map_err(|_| Error::Io)).collect();
+    files::add(&root.get()?, folder, &sources?)
+}
+
+#[tauri::command(async)]
+fn search_project(root: State<Root>, query: &str, match_case: bool) -> Result<Found, Error> {
+    search::search(&root.get()?, query, match_case)
+}
+
+#[tauri::command(async)]
+fn replace_in_project(
+    root: State<Root>,
+    last: State<LastReplacement>,
+    query: &str,
+    match_case: bool,
+    with: &str,
+    files: Vec<String>,
+) -> Result<Replaced, Error> {
+    last.replace(&root.get()?, query, match_case, with, &files)
+}
+
+#[tauri::command(async)]
+fn undo_replacement(root: State<Root>, last: State<LastReplacement>) -> Result<Vec<String>, Error> {
+    last.undo(&root.get()?)
+}
+
+#[tauri::command(async)]
+fn project_symbols(root: State<Root>) -> Result<Symbols, Error> {
+    Ok(symbols::collect(&root.get()?))
 }
 
 /// Asks before giving up text. The sentences come translated from the web side.
@@ -150,12 +205,21 @@ pub fn run() {
         .manage(Root::default())
         .manage(Compiler::default())
         .manage(Versions::default())
+        .manage(LastReplacement::default())
         .invoke_handler(tauri::generate_handler![
             open_folder,
             list_folder,
             read_file,
             save_file,
             save_copy,
+            create_item,
+            rename_item,
+            remove_item,
+            add_files,
+            search_project,
+            replace_in_project,
+            undo_replacement,
+            project_symbols,
             confirm,
             main_file,
             compile,

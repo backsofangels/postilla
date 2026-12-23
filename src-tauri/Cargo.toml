@@ -19,6 +19,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
+trash = { version = "=5.4.2", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
+regex = "1.13.2"
 
 [profile.release]
 codegen-units = 1

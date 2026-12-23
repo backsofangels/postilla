@@ -9,6 +9,9 @@ Il progetto resta un normale repository Git: nessun formato proprietario e nessu
 ## Che cosa fa oggi
 
 - **Scrittura.** Apre una cartella, mostra i file e salva da solo. Se un altro programma ha cambiato il file, si ferma invece di sovrascriverlo.
+- **Ricerca.** Cerca e sostituisce nel file aperto (Ctrl+F) e in tutto il progetto (Ctrl+Shift+F). La sostituzione nel progetto si può annullare.
+- **File.** Crea, rinomina e aggiunge file e cartelle. Quelli eliminati finiscono nel cestino del computer. Dopo una rinomina, mostra dove il progetto usa ancora il vecchio nome.
+- **Suggerimenti.** Mentre si scrive propone comandi, ambienti, riferimenti, file e citazioni, che si trovano anche per autore o titolo.
 - **PDF.** Compila sul computer dopo ogni salvataggio e mostra il PDF accanto al testo. Gli errori di LaTeX sono spiegati in parole semplici, con file e riga.
 - **Versioni.** Salva una versione con un nome, confronta le versioni parola per parola e torna a una versione precedente. Tornare indietro aggiunge una versione nuova: la storia non viene mai riscritta.
 - **Lingue.** Interfaccia in italiano e in inglese.

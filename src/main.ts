@@ -7,18 +7,21 @@ import { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Autosave } from "./autosave";
+import { fromFolder, NO_SYMBOLS, suggestions, type Symbols } from "./complete";
 import { createState } from "./editor";
+import { Files, nameOf, up } from "./files";
+import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
+import { ProjectSearch } from "./search";
 import { Versions } from "./versions";
+import { $, blocking, element } from "./window";
 
 interface Entry {
   name: string;
   path: string;
   folder: boolean;
 }
-
-const $ = (id: string) => document.getElementById(id)!;
 
 const view = new EditorView({ parent: $("editor") });
 const openFolders = new Set<string>();
@@ -29,6 +32,7 @@ let current: Autosave | undefined;
 let compileTimer: ReturnType<typeof setTimeout> | undefined;
 let changedSinceCompile = false;
 let lastRequest = 0;
+let symbols: Symbols = NO_SYMBOLS;
 
 const readFile = (path: string) => invoke<string>("read_file", { path });
 const writeFile = (path: string, text: string, expected: string) =>
@@ -47,17 +51,7 @@ function hideProblem() {
   $("problem").hidden = true;
 }
 
-/** Blocks typing and clicks while the text on screen is about to be replaced. */
-async function blocking(work: () => Promise<void>) {
-  document.body.inert = true;
-  try {
-    await work();
-  } finally {
-    document.body.inert = false;
-  }
-}
-
-function showFile(path: string, text: string) {
+function showFile(path: string, text: string, cursor = path === current?.path ? view.state.selection.main.head : 0) {
   const file: Autosave = new Autosave(path, text, writeFile, (result) => {
     if (file !== current) return;
     if (typeof result === "object") {
@@ -73,9 +67,9 @@ function showFile(path: string, text: string) {
       }
     }
   });
-  const cursor = path === current?.path ? view.state.selection.main.head : 0;
   current = file;
-  view.setState(createState(path, text, (newText) => file.changed(newText)));
+  const mainFolder = () => up(preview.main || path);
+  view.setState(createState(path, text, (newText) => file.changed(newText), suggestions(() => symbols, mainFolder)));
   view.dispatch({ selection: { anchor: Math.min(cursor, view.state.doc.length) }, scrollIntoView: true });
   $("editor").hidden = false;
   $("hint").hidden = true;
@@ -92,15 +86,22 @@ async function compile() {
   // The flush above asks for a compilation too: this is the one.
   clearTimeout(compileTimer);
   changedSinceCompile = false;
+  loadSymbols();
   await preview.compile(file.path);
 }
 
-function goToLine(number: number) {
+async function loadSymbols() {
+  symbols = await invoke<Symbols>("project_symbols").catch(() => symbols);
+}
+
+/** The whole line, or a part of it. */
+function goToLine(number: number, from = 0, to = Infinity) {
   const { doc } = view.state;
   const line = doc.line(Math.max(1, Math.min(number, doc.lines)));
+  const anchor = Math.min(line.from + from, line.to);
   view.dispatch({
-    selection: { anchor: line.from, head: line.to },
-    effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    selection: { anchor, head: Math.min(line.from + to, line.to) },
+    effects: EditorView.scrollIntoView(anchor, { y: "center" }),
   });
   view.focus();
 }
@@ -113,9 +114,9 @@ function closeFile() {
   markCurrent($("files"));
 }
 
-async function openFile(path: string, line?: number) {
+async function openFile(path: string, line?: number, from?: number, to?: number) {
   const request = ++lastRequest;
-  if (line && path === current?.path) return goToLine(line);
+  if (line && path === current?.path) return goToLine(line, from, to);
   try {
     const text = await readFile(path);
     if (current && !(await current.flush())) return;
@@ -123,7 +124,7 @@ async function openFile(path: string, line?: number) {
     if (request !== lastRequest || path === current?.path) return;
     showFile(path, text);
     view.focus();
-    if (line) goToLine(line);
+    if (line) goToLine(line, from, to);
     // Text saved a moment ago still waits for its compilation.
     if (changedSinceCompile) compile();
     else preview.follow(path);
@@ -139,6 +140,14 @@ function markCurrent(list: HTMLElement) {
   }
 }
 
+function moreButton(path: string, isFolder: boolean) {
+  const button = element("button", "⋯", "more");
+  button.ariaLabel = t("files.actions", { file: nameOf(path) });
+  button.title = button.ariaLabel;
+  button.onclick = () => files.openItem(path, isFolder);
+  return button;
+}
+
 async function fillList(list: HTMLElement, folder: string) {
   const entries = await invoke<Entry[]>("list_folder", { path: folder });
   const items = entries.map(async ({ name, path, folder: isFolder }) => {
@@ -148,7 +157,7 @@ async function fillList(list: HTMLElement, folder: string) {
       button.textContent = name;
       button.dataset.path = path;
       button.onclick = () => openFile(path);
-      item.append(button);
+      item.append(button, moreButton(path, false));
       return item;
     }
     const details = document.createElement("details");
@@ -167,7 +176,7 @@ async function fillList(list: HTMLElement, folder: string) {
         fillList(children, path).catch(showProblem);
       }
     };
-    item.append(details);
+    item.append(details, moreButton(path, true));
     return item;
   });
   list.replaceChildren(...(await Promise.all(items)));
@@ -175,6 +184,7 @@ async function fillList(list: HTMLElement, folder: string) {
 }
 
 async function refreshFiles() {
+  loadSymbols();
   const next = document.createElement("ul");
   next.id = "files";
   await fillList(next, "");
@@ -210,6 +220,8 @@ async function openFolder() {
       preview.reset();
       closeFile();
       hideProblem();
+      search.close();
+      symbols = NO_SYMBOLS;
       $("project-name").textContent = name;
       $("start").hidden = true;
       $("project").hidden = false;
@@ -227,6 +239,13 @@ async function reloadOr(path: string, otherwise: () => Promise<void>) {
   } catch {
     await otherwise();
   }
+}
+
+/** What the user is probably about to look for. */
+function selectedText() {
+  const { from, to } = view.state.selection.main;
+  const text = view.state.sliceDoc(from, Math.min(to, from + 200));
+  return current && text && !text.includes("\n") ? text : undefined;
 }
 
 /** The way out when a save fails: the user's text goes to a new file, the original stays as it is. */
@@ -265,7 +284,73 @@ async function discard() {
   });
 }
 
-/** Shows what is on disk after an attempt to go back to another version. */
+/** Saves the open text and runs `work` while nothing reads the files. False if it cannot save. */
+async function changing(work: () => Promise<void>) {
+  if (current && !(await current.flush())) return false;
+  clearTimeout(compileTimer);
+  await preview.pause();
+  try {
+    await work();
+  } finally {
+    await replaced();
+  }
+  return true;
+}
+
+/** Follows a file or a folder that has another path now, or none. */
+async function moved(from: string, to: string | undefined) {
+  const follow = (path: string) => {
+    if (path !== from && !path.startsWith(`${from}/`)) return path;
+    return to === undefined ? undefined : to + path.slice(from.length);
+  };
+  for (const folder of [...openFolders]) {
+    const next = follow(folder);
+    if (next === folder) continue;
+    openFolders.delete(folder);
+    if (next) openFolders.add(next);
+  }
+  if (to === undefined && preview.main && follow(preview.main) === undefined) preview.reset();
+  if (!current) return;
+  const path = follow(current.path);
+  if (path === undefined) closeFile();
+  else if (path !== current.path) showFile(path, current.text, view.state.selection.main.head);
+}
+
+async function created(path: string, isFolder: boolean) {
+  for (let folder = isFolder ? path : up(path); folder; folder = up(folder)) openFolders.add(folder);
+  await refreshFiles().catch(showProblem);
+  if (!isFolder) await openFile(path);
+}
+
+/** Shows where the project still uses the old name: only the user can tell if it is that file. */
+async function renamed(from: string, to: string, isFolder: boolean) {
+  const folder = up(preview.main || from);
+  const written = (path: string) => {
+    const name = fromFolder(folder, path);
+    return `{${isFolder ? `${name}/` : name.replace(/\.(tex|bib|png|jpe?g|pdf|eps)$/i, "")}`;
+  };
+  const query = written(from);
+  const found = await invoke<{ total: number }>("search_project", { query, matchCase: true }).catch(() => undefined);
+  if (found?.total) search.open(query, written(to), t("files.oldName", { n: String(found.total) }));
+}
+
+const search = new ProjectSearch({
+  openAt: openFile,
+  changing,
+  flush: async () => !current || current.flush(),
+  focusText: () => current && view.focus(),
+});
+const files = new Files({
+  folder: () => up(current?.path ?? ""),
+  folders: () => symbols.folders,
+  changing,
+  showProblem,
+  created,
+  moved,
+  renamed,
+});
+
+/** Shows what is on disk after an operation that changes files. */
 async function replaced() {
   const file = current;
   preview.resume();
@@ -280,7 +365,6 @@ async function replaced() {
 new Versions({
   name: () => $("project-name").textContent!,
   flush: async () => !current || current.flush(),
-  blocking,
   pause: () => {
     clearTimeout(compileTimer);
     return preview.pause();
@@ -302,6 +386,9 @@ for (const element of document.querySelectorAll<HTMLInputElement>("[data-t-place
 for (const button of document.querySelectorAll<HTMLElement>("[data-open-folder]")) {
   button.onclick = openFolder;
 }
+for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]")) {
+  button.onclick = () => button.closest("dialog")!.close();
+}
 $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
 $("pdf-compile").onclick = compile;
@@ -309,7 +396,15 @@ $("pdf-compile").onclick = compile;
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-  if (event.key.toLowerCase() === "s") {
+  const inside = event.target instanceof Element && event.target.closest(".cm-editor");
+  if (event.key.toLowerCase() === "f" && (event.shiftKey || !inside)) {
+    // Otherwise the browser opens a search bar of its own.
+    event.preventDefault();
+    event.stopPropagation();
+    if ($("project").hidden || document.querySelector("dialog:modal")) return;
+    if (event.shiftKey) search.open(selectedText());
+    else if (current) openSearchPanel(view);
+  } else if (event.key.toLowerCase() === "s") {
     event.preventDefault();
     current?.flush();
   } else if (event.key === "Enter") {
