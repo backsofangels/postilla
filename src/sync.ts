@@ -105,7 +105,13 @@ export class Sync {
 
 const finished = ({ conflicts, inTheWay, problem }: Synced) => !conflicts.length && !inTheWay.length && !problem;
 
-const names = (files: string[]) =>
+const names = (all: string[]) => {
+  const files = all.filter((path) => !/^postille\/[^/]+\.json$/.test(path));
+  const comments = all.length - files.length;
+  return [listed(files), comments ? t("save.comments", { n: String(comments) }) : ""].filter(Boolean).join(", ");
+};
+
+const listed = (files: string[]) =>
   files.slice(0, LISTED).join(", ") + (files.length > LISTED ? ` ${t("save.others", { n: String(files.length - LISTED) })}` : "");
 
 /** `chosen`: the user has just decided about the texts, so those choices are in a version too. */

@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Autosave } from "./autosave";
 import { fromFolder, NO_SYMBOLS, suggestions, type Symbols } from "./complete";
+import { Comments } from "./comments";
 import { createState } from "./editor";
 import { Files, nameOf, up } from "./files";
 import { openSearchPanel } from "./find";
@@ -34,6 +35,7 @@ let compileTimer: ReturnType<typeof setTimeout> | undefined;
 let changedSinceCompile = false;
 let lastRequest = 0;
 let symbols: Symbols = NO_SYMBOLS;
+let commentCounts = new Map<string, number>();
 
 const readFile = (path: string) => invoke<string>("read_file", { path });
 const writeFile = (path: string, text: string, expected: string) =>
@@ -70,7 +72,8 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   });
   current = file;
   const mainFolder = () => up(preview.main || path);
-  view.setState(createState(path, text, (newText) => file.changed(newText), suggestions(() => symbols, mainFolder)));
+  const latexOnly = suggestions(() => symbols, mainFolder);
+  view.setState(createState(path, text, (newText) => file.changed(newText), comments.extension(path), latexOnly));
   view.dispatch({ selection: { anchor: Math.min(cursor, view.state.doc.length) }, scrollIntoView: true });
   $("editor").hidden = false;
   $("hint").hidden = true;
@@ -138,6 +141,9 @@ function markCurrent(list: HTMLElement) {
   for (const button of list.querySelectorAll<HTMLElement>("button[data-path]")) {
     if (button.dataset.path === current?.path) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
+    const count = commentCounts.get(button.dataset.path!);
+    if (count) button.dataset.comments = String(count);
+    else delete button.dataset.comments;
   }
 }
 
@@ -186,6 +192,7 @@ async function fillList(list: HTMLElement, folder: string) {
 
 async function refreshFiles() {
   loadSymbols();
+  await comments.refresh();
   const next = document.createElement("ul");
   next.id = "files";
   await fillList(next, "");
@@ -222,6 +229,7 @@ async function openFolder() {
       closeFile();
       hideProblem();
       search.close();
+      comments.reset();
       symbols = NO_SYMBOLS;
       $("project-name").textContent = name;
       $("start").hidden = true;
@@ -335,6 +343,20 @@ async function renamed(from: string, to: string, isFolder: boolean) {
   if (found?.total) search.open(query, written(to), t("files.oldName", { n: String(found.total) }));
 }
 
+const comments = new Comments({
+  view: () => view,
+  path: () => current?.path,
+  showProblem,
+  counted: (files, resolved, unread) => {
+    commentCounts = files;
+    markCurrent($("files"));
+    $("resolved").hidden = !resolved;
+    $("resolved").textContent = t("comments.resolved", { n: String(resolved) });
+    $("comments-unread").textContent = unread.length ? t("comments.unread", { files: unread.join(", ") }) : "";
+  },
+});
+$("resolved").onclick = () => ($("resolved").ariaPressed = String(comments.toggleResolved()));
+
 const search = new ProjectSearch({
   openAt: openFile,
   changing,
@@ -403,7 +425,7 @@ $("pdf-compile").onclick = compile;
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-  const inside = event.target instanceof Element && event.target.closest(".cm-editor");
+  const inside = event.target instanceof Element && event.target.closest(".cm-content, .cm-panels");
   if (event.key.toLowerCase() === "f" && (event.shiftKey || !inside)) {
     // Otherwise the browser opens a search bar of its own.
     event.preventDefault();

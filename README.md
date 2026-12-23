@@ -16,6 +16,7 @@ Il progetto resta un normale repository Git: nessun formato proprietario e nessu
 - **Versioni.** Salva una versione con un nome, confronta le versioni parola per parola e torna a una versione precedente. Tornare indietro aggiunge una versione nuova: la storia non viene mai riscritta.
 - **Sincronizzazione.** Riceve le modifiche dei collaboratori e invia le proprie, con gli accessi Git già presenti sul computer. Unisce i testi frase per frase.
 - **Scelta del testo.** Se due persone hanno cambiato la stessa frase, mostra le due versioni e un'anteprima del risultato. Fino alla conferma i file non cambiano, e si può decidere più tardi.
+- **Commenti.** Si seleziona un testo e si preme "Commenta": il commento sta a margine, accanto alle sue parole, con le risposte. Arriva agli altri con la sincronizzazione e non entra nei file LaTeX.
 - **Lingue.** Interfaccia in italiano e in inglese.
 
 ## Che cosa serve
@@ -69,11 +70,12 @@ cargo test -- --include-ignored
 - [`PRODUCT.md`](PRODUCT.md): a chi serve e perché
 - [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md): le tappe del prototipo
 - [`docs/GIT-SENZA-GIT.md`](docs/GIT-SENZA-GIT.md): le parole dell'interfaccia e che cosa fa Git
+- [`docs/POSTILLE.md`](docs/POSTILLE.md): il formato dei commenti
 - [`design/`](design): i bozzetti
 
 ## Prossimi passi
 
-Vengono ora i commenti a margine e le varianti.
+Vengono ora le modifiche degli altri mostrate a margine, le varianti e il collegamento a un progetto condiviso senza usare Git.
 
 ## Contribuire
 

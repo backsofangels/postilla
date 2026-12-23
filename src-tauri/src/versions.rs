@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::comments;
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
@@ -309,6 +310,16 @@ impl Repository<'_> {
         Ok(())
     }
 
+    /// The name to sign with, also before the project has a history.
+    pub fn author_name(&self, author: Option<Author>) -> Result<String, Error> {
+        self.check_author(&author)?;
+        let name = author.as_ref().map(|a| a.name.trim().to_owned());
+        if self.prefix.is_some() {
+            self.set_author(author)?;
+        }
+        Ok(name.or(self.setting("user.name")?).unwrap_or_default())
+    }
+
     pub fn status(&self) -> Result<Status, Error> {
         if self.prefix.is_some() {
             self.check_ready()?;
@@ -488,6 +499,10 @@ impl Repository<'_> {
             self.record(before, &unsaved)?;
         }
         let result = self.bring_back(id).and_then(|()| {
+            // The text goes back, the conversation about it stays.
+            if !self.run(&["ls-tree", "--name-only", "HEAD", "--", comments::FOLDER])?.is_empty() {
+                self.run(&["restore", "--source=HEAD", "--staged", "--worktree", "--", comments::FOLDER])?;
+            }
             if self.succeeds(&["diff", "--cached", "--quiet", "HEAD", "--", "."])? {
                 return Err(Error::NoChanges);
             }
@@ -651,6 +666,20 @@ mod tests {
         fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
         #[cfg(unix)]
         fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn comments_stay_when_the_text_goes_back() {
+        let project = Project::started();
+        project.write("main.tex", "Nuovo.\n");
+        project.write("postille/uno.json", "{}\n");
+        project.save("Con un commento");
+        project.write("postille/due.json", "{}\n");
+        let id = project.id("Inizio");
+        assert!(project.open().restore(&id, "Indietro", "Prima", None).unwrap().is_empty());
+        assert_eq!(project.read("main.tex").unwrap(), "Uno due tre.\n");
+        assert!(project.read("postille/uno.json").is_some() && project.read("postille/due.json").is_some());
+        assert!(project.clean());
     }
 
     #[test]

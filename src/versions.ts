@@ -189,9 +189,12 @@ export class Versions {
     $("version-detail").textContent = byline(version);
     const withNow = this.#withNow;
     try {
-      const changes = await invoke<Change[]>("version_changes", { id: version.id, withNow });
+      const all = await invoke<Change[]>("version_changes", { id: version.id, withNow });
       if (request !== this.#request) return;
+      const changes = all.filter((change) => !isComment(change));
+      const comments = all.length - changes.length;
       const files = changes.map((change, index) => fileChanges(version.id, withNow, change, index < OPEN_FILES));
+      if (comments) files.push(paragraph(t("save.comments", { n: String(comments) })));
       if (!files.length) files.push(paragraph(t(withNow ? "history.sameAsNow" : "history.noFiles")));
       $("comparison").replaceChildren(...files);
     } catch (error) {
@@ -241,10 +244,16 @@ function describe({ path, old, kind }: Change) {
   return t(`change.${kind}` as Key, { file: path, old: old ?? "" });
 }
 
-export function fileList(changes: Change[]) {
+/** Comments are files too, but their names say nothing. */
+const isComment = ({ path }: Change) => /^postille\/[^/]+\.json$/.test(path);
+
+export function fileList(all: Change[]) {
+  const changes = all.filter((change) => !isComment(change));
+  const comments = all.length - changes.length;
   const names = changes.slice(0, LISTED_FILES).map((change) => listItem(describe(change)));
   const others = changes.length - names.length;
   if (others > 0) names.push(listItem(t("save.others", { n: String(others) })));
+  if (comments) names.push(listItem(t("save.comments", { n: String(comments) })));
   return names;
 }
 

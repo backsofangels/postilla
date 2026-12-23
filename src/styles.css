@@ -216,6 +216,105 @@ nav :focus-visible {
   padding: 20px 24px 20px 8px;
 }
 
+.cm-commented {
+  background: #dcf2e8;
+  border-bottom: 1px solid #0f6b54;
+}
+
+/* The text and its comments share the space: the PDF gives some. */
+#project.with-comments {
+  grid-template-columns: 208px minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.margin {
+  position: relative;
+  flex: none;
+  width: 232px;
+  align-self: stretch;
+  background: var(--ground);
+  border-left: 1px solid var(--line);
+  font: 13px/1.45 "IBM Plex Sans", sans-serif;
+}
+
+#project:not(.with-comments) .margin {
+  display: none;
+}
+
+.note {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #e7f4ef;
+  border: 1px solid #0f6b54;
+  border-radius: 4px 14px 4px 4px;
+  overflow-wrap: anywhere;
+}
+
+.note p {
+  margin: 0;
+}
+
+.note strong {
+  color: #0f6b54;
+}
+
+.note time,
+.note .aside {
+  color: var(--muted);
+}
+
+.note q {
+  max-height: 60px;
+  overflow: auto;
+  font: 12px/1.6 "IBM Plex Mono", monospace;
+}
+
+.note .said {
+  white-space: pre-wrap;
+}
+
+.note textarea {
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  resize: vertical;
+}
+
+.note button,
+.comment-button {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.cm-editor:not(.cm-focused) .cm-tooltip:has(.comment-button) {
+  display: none;
+}
+
+nav button[data-comments]::after {
+  content: attr(data-comments);
+  float: right;
+  min-width: 18px;
+  padding: 0 5px;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  background: #0f6b54;
+  border-radius: 9px;
+}
+
+#comments-unread:not(:empty) {
+  margin-top: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 #editor .cm-gutters {
   color: var(--muted);
   background: #fff;
