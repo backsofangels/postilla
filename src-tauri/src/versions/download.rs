@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use tempfile::Builder;
 
 use super::sync::{readable, unreachable};
 use super::{Repository, Versions, refusal, text};
+use crate::accounts::Accounts;
 use crate::files::{allowed, check_name, free};
 use crate::project::Error;
 use crate::tools::plain;
@@ -39,7 +40,7 @@ pub fn proposal(address: &str) -> Result<Proposal, Error> {
 /// The address Git needs, from what people copy: a command, a page of the browser, a server without
 /// its protocol. Nothing that Git could read as an option, a program or a folder of this computer.
 // shortcut: no IPv6 addresses nor accents in the name of the server, add them when someone has one.
-fn clean(address: &str) -> Option<String> {
+pub fn clean(address: &str) -> Option<String> {
     let address = address.trim();
     let address = address.strip_prefix("git clone ").unwrap_or(address).trim_start();
     if address.contains(|c: char| c.is_control() || c.is_whitespace() || c == '\\') {
@@ -102,6 +103,10 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    pub fn new(accounts: Arc<Accounts>) -> Self {
+        Self { turn: Mutex::default(), git: Versions::new(accounts) }
+    }
+
     /// Waits until the unfinished files are gone, but not forever: the app may be closing.
     pub fn stop(&self) {
         self.git.stop();
@@ -171,22 +176,14 @@ fn unlock(folder: &Path) {
 impl Repository<'_> {
     /// `new` is a folder that does not exist yet, inside the one this was opened for.
     fn download(mut self, address: &str, new: &Path) -> Result<(), Error> {
-        let output = self.stoppable(&[
+        let output = self.stoppable(address, &[
             // For an empty project, when the server does not say how its first line of work is called.
             &["-c", "init.defaultBranch=main", "clone", "-q", "--origin", "origin", "--no-recurse-submodules"][..],
             // Stays in the project: a file with a path too long for Windows would look deleted.
             &["-c", "core.longpaths=true", "--", address, &plain(new).to_string_lossy()],
         ])?;
         if !output.status.success() {
-            let message = text(&output.stderr);
-            let has = |words: &[&str]| words.iter().any(|word| message.contains(word));
-            return Err(match unreachable(&output) {
-                // A page that is not a project, or that sends to the one where you sign in.
-                Error::GitRefused if has(&["is this a git repository?", "unable to update url base"]) => Error::NoAccess,
-                // The line fell halfway.
-                Error::GitRefused if has(&["RPC failed", "early EOF", "unexpected disconnect"]) => Error::Offline,
-                error => error,
-            });
+            return Err(missed(&output));
         }
         self.folder = plain(new);
         self.prefix = Some(String::new());
@@ -196,11 +193,11 @@ impl Repository<'_> {
             let lines: Vec<_> = lines.lines().collect();
             // The server names a line of work that does not exist: without this the project would look empty.
             let line = match lines[..] {
-                [] => return self.check_empty(address),
+                [] => return self.is_empty(address).map(|_| ()),
                 [only] => only,
                 _ => ["origin/main", "origin/master"].into_iter().find(|n| lines.contains(n)).ok_or(Error::NoCounterpart)?,
             };
-            let output = self.stoppable(&[&["switch", "-q", "--track", line]])?;
+            let output = self.stoppable(address, &[&["switch", "-q", "--track", line]])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
             }
@@ -208,24 +205,38 @@ impl Repository<'_> {
 
         // A missing file would look like one the user deleted, and the first exchange would delete it for all.
         let args = ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-cr-at-eol", "HEAD"];
-        let output = self.stoppable(&[&args])?;
+        let output = self.stoppable(address, &[&args])?;
         if output.status.success() { Ok(()) } else { Err(refusal(&output)) }
     }
 
+    /// Whether there is nothing at all in the project at `address`.
     /// For Git a web page written on a single line is an empty project. Only a real server speaks in packets.
-    fn check_empty(&self, address: &str) -> Result<(), Error> {
-        let mut command = self.online(&["ls-remote", "-q", "--", address])?;
-        let output = self.network.run(command.envs([("GIT_TRACE_PACKET", "1"), ("GIT_ALLOW_PROTOCOL", &PROTOCOLS.join(":"))]))?;
+    pub(super) fn is_empty(&self, address: &str) -> Result<bool, Error> {
+        let more = [("GIT_TRACE_PACKET", "1"), ("GIT_ALLOW_PROTOCOL", &PROTOCOLS.join(":"))];
+        let output = self.reach(address, &["ls-remote", "-q", "--", address], &more)?;
         match text(&output.stderr).contains("packet:") {
-            _ if !output.status.success() => Err(unreachable(&output)),
+            _ if !output.status.success() => Err(missed(&output)),
             false if address.starts_with("http") => Err(Error::NoAccess),
-            _ => Ok(()),
+            _ => Ok(output.stdout.is_empty()),
         }
     }
 
     /// Can be stopped, and reaches only other computers.
-    fn stoppable(&self, args: &[&[&str]]) -> Result<Output, Error> {
-        self.network.run(self.online(&args.concat())?.env("GIT_ALLOW_PROTOCOL", PROTOCOLS.join(":")))
+    fn stoppable(&self, address: &str, args: &[&[&str]]) -> Result<Output, Error> {
+        self.reach(address, &args.concat(), &[("GIT_ALLOW_PROTOCOL", &PROTOCOLS.join(":"))])
+    }
+}
+
+/// Why the project at an address the user gave cannot be reached.
+fn missed(output: &Output) -> Error {
+    let message = text(&output.stderr);
+    let has = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    match unreachable(output) {
+        // A page that is not a project, or that sends to the one where you sign in.
+        Error::GitRefused if has(&["is this a git repository?", "unable to update url base"]) => Error::NoAccess,
+        // The line fell halfway.
+        Error::GitRefused if has(&["RPC failed", "early EOF", "unexpected disconnect"]) => Error::Offline,
+        error => error,
     }
 }
 
@@ -520,7 +531,7 @@ mod tests {
             marco.write("main.tex", "Di Marco.\n");
             assert!(sync(&marco).sent);
             assert_eq!(sync(&anna).received, ["main.tex"]);
-            assert_eq!(marco.open().place().unwrap(), readable(&address));
+            assert_eq!(marco.open().sharing().unwrap().place, readable(&address));
 
             // Who had already written something shares no version with the others: nothing is lost, nothing is sent.
             carla.write("main.tex", "Di Carla.\n");

@@ -41,3 +41,13 @@ export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = ""
   created.className = className;
   return created;
 }
+
+/** False if the computer does not allow it. Call it before any wait, or the click no longer counts. */
+export async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

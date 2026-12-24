@@ -4,7 +4,8 @@
 mod conflicts;
 mod download;
 #[cfg(test)]
-mod server;
+pub mod server;
+mod share;
 mod sync;
 
 use std::collections::HashSet;
@@ -12,15 +13,17 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::Accounts;
 use crate::comments;
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
-pub use download::{Downloads, Proposal, proposal};
+pub use download::{Downloads, Proposal, clean, proposal};
+pub use share::Sharing;
 pub use sync::Synced;
 
 const PAGE: usize = 100;
@@ -41,6 +44,7 @@ const WORD: &str = r"[ \t]*(\\[a-zA-Z]+|[^[:space:][:punct:]]+|[[:punct:]])";
 pub struct Versions {
     turn: Mutex<()>,
     network: Runner,
+    accounts: Arc<Accounts>,
 }
 
 pub struct Repository<'a> {
@@ -49,6 +53,7 @@ pub struct Repository<'a> {
     /// Where `folder` is in its repository: `None` without a repository, empty at the top.
     prefix: Option<String>,
     network: &'a Runner,
+    accounts: &'a Accounts,
     _turn: MutexGuard<'a, ()>,
 }
 
@@ -113,6 +118,10 @@ pub struct Comparison {
 }
 
 impl Versions {
+    pub fn new(accounts: Arc<Accounts>) -> Self {
+        Self { accounts, ..Self::default() }
+    }
+
     pub fn stop(&self) {
         self.network.stop();
     }
@@ -122,7 +131,14 @@ impl Versions {
         let turn = self.turn.lock().unwrap();
         let git =
             search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
-        let mut repository = Repository { git, folder: plain(root), prefix: None, network: &self.network, _turn: turn };
+        let mut repository = Repository {
+            git,
+            folder: plain(root),
+            prefix: None,
+            network: &self.network,
+            accounts: &self.accounts,
+            _turn: turn,
+        };
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
@@ -344,6 +360,14 @@ impl Repository<'_> {
         if self.unsaved()?.0.is_empty() {
             return Err(Error::NoChanges);
         }
+        self.begin()?;
+        self.set_author(author)?;
+        self.check_ready()?;
+        self.record(message, &self.unsaved()?.0)
+    }
+
+    /// Gives the folder a history, still without versions, if it has none.
+    fn begin(&mut self) -> Result<(), Error> {
         if self.prefix.is_none() {
             self.run(&["init", "-q", "-b", "main"])?;
             self.prefix = Some(String::new());
@@ -354,9 +378,7 @@ impl Repository<'_> {
                 file.write_all(IGNORED.as_bytes())?;
             }
         }
-        self.set_author(author)?;
-        self.check_ready()?;
-        self.record(message, &self.unsaved()?.0)
+        Ok(())
     }
 
     fn exists(&self, path: &str) -> bool {

@@ -13,8 +13,10 @@ import { createState } from "./editor";
 import { Files, nameOf, up } from "./files";
 import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
+import { Invite } from "./invite";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
+import { Share } from "./share";
 import { Shared } from "./shared";
 import { Sync } from "./sync";
 import { Versions } from "./versions";
@@ -35,12 +37,18 @@ let current: Autosave | undefined;
 let compileTimer: ReturnType<typeof setTimeout> | undefined;
 let changedSinceCompile = false;
 let lastRequest = 0;
+let sharingRequest = 0;
 let symbols: Symbols = NO_SYMBOLS;
 let commentCounts = new Map<string, number>();
 
 const readFile = (path: string) => invoke<string>("read_file", { path });
 const writeFile = (path: string, text: string, expected: string) =>
   invoke<void>("save_file", { path, text, expected });
+
+/** The bar can cut a long text: the whole one is in its title. */
+function say(text: string) {
+  $("status").textContent = $("status").title = text;
+}
 
 /** `unsaved` is for text that is not on disk: other messages never cover it. */
 function showProblem(error: unknown, unsaved?: "first" | "copy-failed") {
@@ -59,10 +67,10 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   const file: Autosave = new Autosave(path, text, writeFile, (result) => {
     if (file !== current) return;
     if (typeof result === "object") {
-      $("status").textContent = t("status.unsaved");
+      say(t("status.unsaved"));
       showProblem(result.error, "first");
     } else {
-      $("status").textContent = t(`status.${result}`);
+      say(t(`status.${result}`));
       clearTimeout(compileTimer);
       if (result === "saving") changedSinceCompile = true;
       else {
@@ -78,7 +86,7 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   view.dispatch({ selection: { anchor: Math.min(cursor, view.state.doc.length) }, scrollIntoView: true });
   $("editor").hidden = false;
   $("hint").hidden = true;
-  $("status").textContent = "";
+  say("");
   hideProblem();
   markCurrent($("files"));
 }
@@ -115,7 +123,7 @@ function closeFile() {
   current = undefined;
   $("editor").hidden = true;
   $("hint").hidden = false;
-  $("status").textContent = "";
+  say("");
   markCurrent($("files"));
 }
 
@@ -191,8 +199,18 @@ async function fillList(list: HTMLElement, folder: string) {
   markCurrent(list);
 }
 
+/** A project that is only here has nobody to sync with, so the bar offers to share it. */
+async function refreshSharing() {
+  const request = ++sharingRequest;
+  const alone = await invoke("sharing").then(() => false, (error) => error === "no_shared");
+  if (request !== sharingRequest) return;
+  $("open-share").hidden = !alone;
+  $("open-sync").hidden = alone;
+}
+
 async function refreshFiles() {
   loadSymbols();
+  refreshSharing();
   await comments.refresh();
   const next = document.createElement("ul");
   next.id = "files";
@@ -238,6 +256,7 @@ function showProject(name: string) {
   hideProblem();
   search.close();
   comments.reset();
+  share.reset();
   symbols = NO_SYMBOLS;
   $("project-name").textContent = name;
   $("start").hidden = true;
@@ -287,7 +306,7 @@ async function saveCopy() {
       file.discard();
       await reloadOr(file.path, async () => showFile(copy, text));
       await refreshFiles();
-      $("status").textContent = t("status.copySaved", { file: copy });
+      say(t("status.copySaved", { file: copy }));
       if (current) preview.compile(current.path);
     } catch (error) {
       showProblem(error, file.clean ? undefined : "copy-failed");
@@ -408,10 +427,22 @@ async function replaced() {
   if (current) compile();
 }
 
-new Sync({
+const sync = new Sync({
   flush: async () => !current || current.flush(),
   changing,
-  say: (text) => ($("status").textContent = text),
+  say,
+  share: () => share.open(),
+  invite: () => invite.open(),
+});
+
+const invite = new Invite({ name: () => $("project-name").textContent! });
+
+const share = new Share({
+  name: () => $("project-name").textContent!,
+  flush: async () => !current || current.flush(),
+  changing,
+  invite: (place) => invite.open(place),
+  sync: () => sync.open(),
 });
 
 new Shared({
@@ -419,7 +450,7 @@ new Shared({
   leaveComments,
   changing,
   opened: showProject,
-  say: (text) => ($("status").textContent = text),
+  say,
 });
 
 new Versions({
@@ -430,7 +461,7 @@ new Versions({
     return preview.pause();
   },
   replaced,
-  say: (text) => ($("status").textContent = text),
+  say,
 });
 
 document.documentElement.lang = language;

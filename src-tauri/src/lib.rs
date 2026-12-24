@@ -1,24 +1,31 @@
+mod accounts;
 mod comments;
 mod compile;
 mod files;
 mod project;
 mod search;
+mod services;
 mod symbols;
 mod tools;
 mod versions;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use accounts::{Account, Accounts, Code, Keychain, Ways};
 use comments::{Comments, Message};
 use compile::{Compiler, Outcome};
 use project::{Entry, Error};
 use search::{Found, LastReplacement, Replaced};
+use services::{Invitation, Person, Projects};
 use symbols::Symbols;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
+use tauri::plugin::{self, TauriPlugin};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-use versions::{Author, Change, Comparison, Downloads, Proposal, Resolution, Status, Synced, Version, Versions};
+use versions::{
+    Author, Change, Comparison, Downloads, Proposal, Resolution, Sharing, Status, Synced, Version, Versions,
+};
 
 /// The open project folder. Only the folder dialog can change it, or a project just downloaded in a new
 /// folder, so the web side cannot reach files the user did not choose.
@@ -284,11 +291,6 @@ fn restore_version(
 }
 
 #[tauri::command(async)]
-fn sync_place(root: State<Root>, versions: State<Versions>) -> Result<String, Error> {
-    versions.open(&root.get()?)?.place()
-}
-
-#[tauri::command(async)]
 fn sync(
     root: State<Root>,
     versions: State<Versions>,
@@ -305,14 +307,154 @@ fn stop_sync(versions: State<Versions>) {
     versions.stop();
 }
 
+/// The accounts, without asking anyone: `sign_out` and an expired token can change what they are worth.
+#[tauri::command(async)]
+fn accounts(accounts: State<Arc<Accounts>>) -> Vec<Account> {
+    accounts.all()
+}
+
+#[tauri::command(async)]
+fn sign_in_ways(accounts: State<Arc<Accounts>>, server: &str) -> Result<Ways, Error> {
+    accounts.ways(server)
+}
+
+#[tauri::command(async)]
+fn start_sign_in(accounts: State<Arc<Accounts>>, server: &str) -> Result<Code, Error> {
+    accounts.start_sign_in(server)
+}
+
+/// The web side cannot choose the page.
+#[tauri::command(async)]
+fn open_sign_in_page(accounts: State<Arc<Accounts>>) -> Result<(), Error> {
+    tools::browse(&accounts.sign_in_page()?)
+}
+
+#[tauri::command(async)]
+fn finish_sign_in(accounts: State<Arc<Accounts>>) -> Result<Account, Error> {
+    accounts.finish_sign_in()
+}
+
+#[tauri::command(async)]
+fn stop_sign_in(accounts: State<Arc<Accounts>>) {
+    accounts.stop_sign_in();
+}
+
+#[tauri::command(async)]
+fn open_key_page(accounts: State<Arc<Accounts>>, server: &str) -> Result<(), Error> {
+    tools::browse(&accounts.key_page(server)?)
+}
+
+#[tauri::command(async)]
+fn sign_in_with_key(accounts: State<Arc<Accounts>>, server: &str, key: &str) -> Result<Account, Error> {
+    accounts.sign_in_with_key(server, key)
+}
+
+#[tauri::command(async)]
+fn sign_out(accounts: State<Arc<Accounts>>, server: &str) -> Result<(), Error> {
+    accounts.sign_out(server)
+}
+
+#[tauri::command(async)]
+fn list_projects(
+    accounts: State<Arc<Accounts>>,
+    server: &str,
+    query: &str,
+    page: usize,
+) -> Result<Projects, Error> {
+    let (service, login) = accounts.enter(server)?;
+    service.projects(&login.token, query, page)
+}
+
+/// `stop_sync` stops it. After an error the project is still only on this computer.
+#[tauri::command(async)]
+fn share_project(
+    root: State<Root>,
+    versions: State<Versions>,
+    server: &str,
+    name: &str,
+    message: &str,
+    joined: &str,
+    author: Option<Author>,
+) -> Result<Synced, Error> {
+    versions.open(&root.get()?)?.share(server, name, message, joined, author)
+}
+
+/// Like `share_project`, towards an empty project that already exists.
+#[tauri::command(async)]
+fn link_project(
+    root: State<Root>,
+    versions: State<Versions>,
+    address: &str,
+    message: &str,
+    joined: &str,
+    author: Option<Author>,
+) -> Result<Synced, Error> {
+    versions.open(&root.get()?)?.link(address, message, joined, author)
+}
+
+#[tauri::command(async)]
+fn sharing(root: State<Root>, versions: State<Versions>) -> Result<Sharing, Error> {
+    versions.open(&root.get()?)?.sharing()
+}
+
+#[tauri::command(async)]
+fn find_person(
+    root: State<Root>,
+    versions: State<Versions>,
+    accounts: State<Arc<Accounts>>,
+    who: &str,
+) -> Result<Person, Error> {
+    let sharing = versions.open(&root.get()?)?.sharing()?;
+    let (service, login) = accounts.enter(sharing.server()?)?;
+    service.person(&login.token, who)
+}
+
+#[tauri::command(async)]
+fn invite(
+    root: State<Root>,
+    versions: State<Versions>,
+    accounts: State<Arc<Accounts>>,
+    who: &str,
+) -> Result<Invitation, Error> {
+    let sharing = versions.open(&root.get()?)?.sharing()?;
+    let (service, login) = accounts.enter(sharing.server()?)?;
+    service.invite(&login.token, &login.user, &sharing.path, who)
+}
+
+/// Where the accounts are. A trial app can talk to the services of `versions/server.rs` instead of the real ones:
+/// `POSTILLA_FAKE` holds their two addresses.
+fn open_accounts(app: &AppHandle) -> tauri::Result<Accounts> {
+    #[cfg(debug_assertions)]
+    if let Ok(places) = std::env::var("POSTILLA_FAKE") {
+        let (github, gitlab) = places.split_once(' ').expect("POSTILLA_FAKE holds two addresses");
+        return Ok(Accounts::pretend(github, gitlab));
+    }
+    // A trial app does not touch the accounts of the real one.
+    let (service, list) =
+        if cfg!(debug_assertions) { ("Postilla (prova)", "accounts-prova.json") } else { ("Postilla", "accounts.json") };
+    Ok(Accounts::new(Some(Box::new(Keychain(service))), app.path().app_config_dir()?.join(list)))
+}
+
+/// A plugin starts before the window, which can ask for the accounts at once.
+fn accounts_first() -> TauriPlugin<Wry> {
+    plugin::Builder::new("accounts")
+        .setup(|app, _| {
+            let accounts = Arc::new(open_accounts(app)?);
+            app.manage(Downloads::new(accounts.clone()));
+            app.manage(Versions::new(accounts.clone()));
+            app.manage(accounts);
+            Ok(())
+        })
+        .build()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(accounts_first())
         .manage(Root::default())
         .manage(SharedFolder::default())
-        .manage(Downloads::default())
         .manage(Compiler::default())
-        .manage(Versions::default())
         .manage(LastReplacement::default())
         .invoke_handler(tauri::generate_handler![
             open_folder,
@@ -346,9 +488,23 @@ pub fn run() {
             version_changes,
             compare_file,
             restore_version,
-            sync_place,
             sync,
-            stop_sync
+            stop_sync,
+            accounts,
+            sign_in_ways,
+            start_sign_in,
+            open_sign_in_page,
+            finish_sign_in,
+            stop_sign_in,
+            open_key_page,
+            sign_in_with_key,
+            sign_out,
+            list_projects,
+            share_project,
+            link_project,
+            sharing,
+            find_person,
+            invite
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Postilla")
@@ -357,6 +513,7 @@ pub fn run() {
                 app.state::<Compiler>().stop();
                 app.state::<Versions>().stop();
                 app.state::<Downloads>().stop();
+                app.state::<Arc<Accounts>>().stop_sign_in();
             }
         });
 }

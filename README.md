@@ -16,8 +16,8 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 
 - non ci sono pacchetti da scaricare: si avvia dal codice;
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
-- un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
-- l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
+- accesso, condivisione, inviti, apertura di un progetto condiviso e sincronizzazione non sono ancora stati provati con GitHub, GitLab o un server in rete locale;
+- l'accesso dal browser non è ancora attivo: per ora si accede con una chiave personale.
 
 ## Funzionalità
 
@@ -35,7 +35,10 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 
 ### Versioni e collaborazione
 
-- Apertura di un progetto condiviso dal suo indirizzo, senza passare dal terminale.
+- Accesso a GitHub, GitLab.com e ad altri server GitLab, senza passare dal terminale.
+- Apertura di un progetto condiviso dall'elenco dei propri progetti o dal suo indirizzo.
+- Condivisione di un progetto che è solo sul proprio computer: su GitHub o GitLab Postilla crea un progetto privato, su un altro server ne usa uno vuoto già esistente.
+- Inviti ai colleghi su GitHub e GitLab, con un messaggio pronto da mandare.
 - Versioni con un nome, confrontabili parola per parola. Tornare a una versione precedente ne crea una nuova.
 - Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
 - Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
@@ -67,9 +70,17 @@ Il primo avvio compila la parte in Rust e può richiedere qualche minuto.
 
 ### Aprire un progetto condiviso
 
-Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un collega, oppure quello della pagina del progetto nel browser, e si preme "Scarica e apri". Se il progetto è già sul computer, basta "Apri una cartella".
+Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un collega, oppure quello della pagina del progetto nel browser, e si preme "Scarica e apri". Dopo l'accesso a GitHub o GitLab si può anche scegliere dall'elenco dei propri progetti. Se il progetto è già sul computer, basta "Apri una cartella".
 
-Postilla usa gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
+Dove non si è fatto l'accesso da Postilla, valgono gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
+
+### Accedere a GitHub e GitLab
+
+L'accesso serve per vedere l'elenco dei propri progetti, per condividerne uno su GitHub o GitLab e per invitare i colleghi. Richiede un account sul servizio e un indirizzo `https`.
+
+Per ora si usa una chiave personale, cioè un token: Postilla apre la pagina che la crea, già compilata, e la chiave si incolla nell'app. L'accesso dal browser con un codice è già scritto, ma resta spento finché Postilla non è registrata presso i due servizi. Se il computer non può conservare l'accesso, questo dura fino alla chiusura dell'app.
+
+Sugli altri server, per esempio uno in rete locale senza GitLab, gli accessi li dà chi li gestisce.
 
 ## Come tratta il repository
 
@@ -93,7 +104,9 @@ src-tauri/src/
   symbols.rs            etichette e citazioni per i suggerimenti
   compile.rs            compilazione LaTeX
   versions.rs           versioni e confronti
-  versions/             apertura di un progetto condiviso, sincronizzazione e conflitti
+  versions/             apertura e condivisione di un progetto, sincronizzazione e conflitti
+  accounts.rs           accesso a GitHub e GitLab
+  services.rs           richieste a GitHub e GitLab: progetti, persone, inviti
   comments.rs           commenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
 design/                 bozzetti
@@ -129,8 +142,7 @@ I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
 
 - Modifiche degli altri mostrate a margine
 - Varianti di un articolo
-- Accesso a GitHub e inviti dall'app
-- Condivisione di un progetto che è solo sul proprio computer
+- Accesso dal browser, con la registrazione di Postilla presso GitHub e GitLab
 - Passaggio dal testo al punto corrispondente del PDF, con SyncTeX
 
 Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).

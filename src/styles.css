@@ -526,7 +526,14 @@ dialog p:empty {
 
 #shared-content,
 #shared-details,
-#shared-running {
+#shared-running,
+#share-content,
+#share-fields,
+#share-online,
+#share-server,
+#share-running,
+#account-list,
+#account-code-view {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -534,32 +541,15 @@ dialog p:empty {
 
 /* While downloading, only what is useful stays. */
 #shared-content[inert] > :not(.heading),
-#shared-content[inert] #shared-close {
+#shared-content[inert] #shared-close,
+#share-content[inert] > :not(.heading),
+#share-content[inert] #share-close {
   display: none;
-}
-
-#shared progress {
-  width: 100%;
-  accent-color: var(--blue);
-}
-
-#shared .already {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
 }
 
 #shared-hint,
 #shared-folder {
   color: var(--muted);
-}
-
-#shared [aria-invalid="true"] {
-  border-color: #8a1c1c;
 }
 
 #history,
@@ -965,4 +955,222 @@ mark,
   font: 13px/1.75 "IBM Plex Mono", monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* One panel over another is a step of the same one: the window behind is already dark. */
+dialog:modal ~ dialog::backdrop {
+  background: none;
+}
+
+.panel .aside,
+#shared-projects span,
+#account-services span {
+  color: var(--muted);
+}
+
+.panel .already {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.already button {
+  flex: none;
+}
+
+.panel [aria-invalid="true"] {
+  border-color: #8a1c1c;
+}
+
+.panel progress {
+  flex: none;
+  width: 100%;
+  accent-color: var(--blue);
+}
+
+.done:not(:empty) {
+  padding: 12px;
+  background: #e7f4ef;
+  border: 1px solid #9fcabb;
+  border-radius: 8px;
+}
+
+#shared .heading:has(> #shared-place:empty) {
+  display: none;
+}
+
+/* The list takes the space that is left, and scrolls by itself. */
+#shared-content:not([inert]),
+#shared-form {
+  flex: 1 0 auto;
+}
+
+#shared-projects {
+  flex: 1 0 132px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#shared-projects button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+}
+
+#shared-projects span {
+  font-weight: 400;
+}
+
+#shared-projects button:hover {
+  background: var(--ground);
+}
+
+#shared-projects :focus-visible {
+  outline-offset: -2px;
+}
+
+#account-services {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#account-services li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+#account-services strong {
+  display: block;
+  font-weight: 600;
+}
+
+#account-services button {
+  flex: none;
+}
+
+.panel ol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.4;
+}
+
+#account-code {
+  display: block;
+  margin-top: 6px;
+  padding: 8px;
+  font: 24px "IBM Plex Mono", monospace;
+  letter-spacing: 0.08em;
+  text-align: center;
+  background: var(--ground);
+  border-radius: 8px;
+  user-select: all;
+}
+
+.panel li label {
+  margin: 0;
+}
+
+.panel li input,
+.panel li button {
+  margin-top: 6px;
+}
+
+.panel li button {
+  display: block;
+}
+
+#invite-person {
+  padding: 12px;
+  background: var(--selected);
+  border-radius: 8px;
+}
+
+#invite-found {
+  font-weight: 600;
+}
+
+#invite-power {
+  margin-top: 4px;
+}
+
+.panel summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+#share-files {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+#invite-letter button,
+#invite-letter p {
+  margin-top: 8px;
+}
+
+#invite-message {
+  width: 100%;
+  min-height: 146px;
+  max-height: max(146px, calc(100vh - 340px));
+  margin-top: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  line-height: 1.4;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  resize: vertical;
+  field-sizing: content;
+}
+
+/* Inside the bar, whatever its length: "Not saved" must never disappear. */
+#status {
+  display: -webkit-box;
+  min-width: 120px;
+  overflow: hidden;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* In the smallest window the name of the project matters more than ours. */
+@media (max-width: 860px) {
+  #project header {
+    gap: 8px;
+  }
+
+  #project header .brand {
+    display: none;
+  }
+
+  #project header button {
+    padding: 0 10px;
+  }
 }
