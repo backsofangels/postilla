@@ -112,6 +112,20 @@ design/                 bozzetti
 
 L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 
+### Pubblicare una versione
+
+1. Si aggiorna il numero in `package.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json`.
+2. Dopo il merge in `main` si invia un tag con lo stesso numero:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e li pubblica nelle [release](https://github.com/backsofangels/postilla/releases) con il nome `postilla-v0.1.0-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
+
+I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+
 ## Prossimi passi
 
 - Modifiche degli altri mostrate a margine
