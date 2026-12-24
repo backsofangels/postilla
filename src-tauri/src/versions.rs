@@ -2,6 +2,9 @@
 //! Nothing here rewrites history: going back to a version adds a new one.
 
 mod conflicts;
+mod download;
+#[cfg(test)]
+mod server;
 mod sync;
 
 use std::collections::HashSet;
@@ -17,6 +20,7 @@ use crate::comments;
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
+pub use download::{Downloads, Proposal, proposal};
 pub use sync::Synced;
 
 const PAGE: usize = 100;
@@ -176,6 +180,13 @@ impl Repository<'_> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Never the settings, the passwords or the windows of who runs the tests. A `gitconfig` above the
+        // project stands for the settings of its user.
+        #[cfg(test)]
+        command.envs([("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_ASKPASS", ""), ("GCM_INTERACTIVE", "never")]).env(
+            "GIT_CONFIG_GLOBAL",
+            self.folder.ancestors().map(|f| f.join("gitconfig")).find(|f| f.is_file()).unwrap_or("/dev/null".into()),
+        );
         command
     }
 
@@ -582,6 +593,11 @@ mod tests {
     }
 
     impl Project {
+        /// A project that already is in `temp`.
+        pub fn at(temp: TempDir, root: &Path) -> Self {
+            Project { _temp: temp, root: root.canonicalize().unwrap(), versions: Versions::default() }
+        }
+
         /// A folder with an awkward name and two files, without a history.
         fn new() -> Self {
             let temp = TempDir::new().unwrap();

@@ -3,6 +3,7 @@
 | Interfaccia | Git |
 |---|---|
 | Salvataggio automatico | salvataggio dei file su disco |
+| Apri un progetto condiviso | clone |
 | Salva versione | commit |
 | Sincronizza | commit, fetch, merge (con `merge-tree`, prima di toccare i file), push |
 | Torna a questa versione | nuovo commit con il contenuto precedente |

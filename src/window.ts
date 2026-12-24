@@ -19,6 +19,8 @@ export async function busy(dialog: HTMLDialogElement, work: () => Promise<void>,
   const focused = document.activeElement as HTMLElement | null;
   const stay = (event: Event) => event.preventDefault();
   dialog.addEventListener("cancel", stay);
+  // A second Esc closes the dialog even if the first was refused.
+  dialog.setAttribute("closedby", "none");
   dialog.ariaBusy = "true";
   // An open dialog does not follow the inert body.
   content.inert = true;
@@ -26,6 +28,7 @@ export async function busy(dialog: HTMLDialogElement, work: () => Promise<void>,
     await blocking(work);
   } finally {
     dialog.removeEventListener("cancel", stay);
+    dialog.removeAttribute("closedby");
     dialog.ariaBusy = "false";
     content.inert = false;
     if (dialog.open) focused?.focus();

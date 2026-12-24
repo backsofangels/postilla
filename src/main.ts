@@ -15,6 +15,7 @@ import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
+import { Shared } from "./shared";
 import { Sync } from "./sync";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
@@ -198,6 +199,7 @@ async function refreshFiles() {
   await fillList(next, "");
   // Replacing an identical list would drop the click or the focus in progress.
   if (next.outerHTML !== $("files").outerHTML) $("files").replaceWith(next);
+  $("hint").textContent = t(next.children.length ? "editor.hint" : "editor.hintEmpty");
 }
 
 /** Picks up what other programs did while the window was in the background. */
@@ -225,6 +227,24 @@ async function leaveComments() {
   });
 }
 
+/** Forgets the old project. Nothing may wait before this: on disk the folder is already the new one. */
+function showProject(name: string) {
+  lastRequest++;
+  openFolders.clear();
+  clearTimeout(compileTimer);
+  changedSinceCompile = false;
+  preview.reset();
+  closeFile();
+  hideProblem();
+  search.close();
+  comments.reset();
+  symbols = NO_SYMBOLS;
+  $("project-name").textContent = name;
+  $("start").hidden = true;
+  $("project").hidden = false;
+  $("files").replaceChildren();
+}
+
 async function openFolder() {
   if (current && !(await current.flush())) return;
   if (!(await leaveComments())) return;
@@ -232,20 +252,7 @@ async function openFolder() {
     try {
       const name = await invoke<string | null>("open_folder");
       if (name === null) return;
-      lastRequest++;
-      openFolders.clear();
-      clearTimeout(compileTimer);
-      changedSinceCompile = false;
-      preview.reset();
-      closeFile();
-      hideProblem();
-      search.close();
-      comments.reset();
-      symbols = NO_SYMBOLS;
-      $("project-name").textContent = name;
-      $("start").hidden = true;
-      $("project").hidden = false;
-      $("files").replaceChildren();
+      showProject(name);
       await refreshFiles();
     } catch (error) {
       showProblem(error);
@@ -391,6 +398,8 @@ const files = new Files({
 async function replaced() {
   const file = current;
   preview.resume();
+  // From the first screen, a download that fails leaves no project.
+  if ($("project").hidden) return;
   await refreshFiles().catch(showProblem);
   if (!file) return;
   const text = await readFile(file.path).catch(() => undefined);
@@ -402,6 +411,14 @@ async function replaced() {
 new Sync({
   flush: async () => !current || current.flush(),
   changing,
+  say: (text) => ($("status").textContent = text),
+});
+
+new Shared({
+  flush: async () => !current || current.flush(),
+  leaveComments,
+  changing,
+  opened: showProject,
   say: (text) => ($("status").textContent = text),
 });
 
@@ -427,7 +444,11 @@ for (const element of document.querySelectorAll<HTMLInputElement>("[data-t-place
   element.placeholder = t(element.dataset.tPlaceholder as Key);
 }
 for (const button of document.querySelectorAll<HTMLElement>("[data-open-folder]")) {
-  button.onclick = openFolder;
+  button.onclick = () => {
+    // Its problems are shown in the window behind.
+    button.closest("dialog")?.close();
+    openFolder();
+  };
 }
 for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]")) {
   button.onclick = () => button.closest("dialog")!.close();

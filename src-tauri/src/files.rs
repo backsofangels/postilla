@@ -12,7 +12,7 @@ const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 const FORBIDDEN: &str = r#"<>:"/\|?*%#{}~$&"#;
 
 /// Names that work on every system, because the project is shared.
-fn check_name(name: &str) -> Result<(), Error> {
+pub fn check_name(name: &str) -> Result<(), Error> {
     let stem = name.split('.').next().unwrap_or("").trim_end().to_uppercase();
     let port = stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit());
     let bad = name.trim().is_empty()
@@ -23,6 +23,11 @@ fn check_name(name: &str) -> Result<(), Error> {
         || port
         || RESERVED.contains(&stem.as_str());
     if bad { Err(Error::BadName) } else { Ok(()) }
+}
+
+/// The name without the signs that `check_name` refuses.
+pub fn allowed(name: &str) -> String {
+    name.replace(|c: char| c.is_control() || FORBIDDEN.contains(c), "-")
 }
 
 /// The item itself, even if it is a link: never what the link leads to, nor the project folder.
@@ -42,7 +47,7 @@ fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
 }
 
-fn free(target: &Path) -> Result<(), Error> {
+pub fn free(target: &Path) -> Result<(), Error> {
     if target.symlink_metadata().is_ok() { Err(Error::Exists) } else { Ok(()) }
 }
 
@@ -96,8 +101,7 @@ pub fn add(root: &Path, folder: &str, sources: &[PathBuf]) -> Result<Vec<String>
     sources
         .iter()
         .map(|source| {
-            let name = source.file_name().ok_or(Error::Missing)?.to_string_lossy();
-            let name = name.replace(|c: char| c.is_control() || FORBIDDEN.contains(c), "-");
+            let name = allowed(&source.file_name().ok_or(Error::Missing)?.to_string_lossy());
             check_name(&name)?;
             let (stem, extension) = name.rsplit_once('.').map_or((&*name, String::new()), |(s, e)| (s, format!(".{e}")));
             let (copy, mut file) = create_free(&target, stem, &extension, 1)?;

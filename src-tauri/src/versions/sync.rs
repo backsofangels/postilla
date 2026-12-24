@@ -4,7 +4,7 @@
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use serde::Serialize;
 
@@ -29,18 +29,18 @@ struct Shared {
 #[serde(rename_all = "camelCase")]
 pub struct Synced {
     saved: bool,
-    received: Vec<String>,
-    sent: bool,
+    pub(super) received: Vec<String>,
+    pub(super) sent: bool,
     /// What both sides changed in the same sentence, and the two versions it comes from.
     conflicts: Vec<Conflict>,
     between: Option<[String; 2]>,
     /// Files on disk, in no version, that the received ones would replace.
     in_the_way: Vec<String>,
-    problem: Option<Error>,
+    pub(super) problem: Option<Error>,
 }
 
 /// Why the collaborators cannot be reached.
-fn unreachable(output: &Output) -> Error {
+pub(super) fn unreachable(output: &Output) -> Error {
     const ACCESS: &[&str] = &[
         "Authentication failed",
         "could not read Username",
@@ -53,10 +53,37 @@ fn unreachable(output: &Output) -> Error {
         "not found",
         "denied",
     ];
+    const UNTRUSTED: &[&str] = &[
+        "SSL certificate",
+        "SSL: certificate",
+        "SSL: no alternative certificate",
+        "server certificate",
+        "certificate signer not trusted",
+        "failed to match connection hostname",
+        "SEC_E_UNTRUSTED_ROOT",
+        "SEC_E_WRONG_PRINCIPAL",
+        "SEC_E_CERT_EXPIRED",
+        "CERT_E_",
+        "CERT_TRUST_",
+        "CRYPT_E_NO_REVOCATION_CHECK",
+        "CRYPT_E_REVOCATION_OFFLINE",
+    ];
+    const DISK: &[&str] = &[": Permission denied", ": No space left on device", ": Read-only file system"];
     const OFFLINE: &[&str] = &["unable to access", "Could not resolve", "Connection ", "timed out", "hung up"];
     let message = text(&output.stderr);
     let has = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    // Git speaks of this computer in its own lines. SSH and the other side have lines of theirs.
+    let disk = |line: &str| {
+        (line.starts_with("fatal: ") || line.starts_with("error: "))
+            && !line.contains("unable to access 'http")
+            && DISK.iter().any(|end| line.trim_end().ends_with(end))
+    };
     match () {
+        _ if message.lines().any(disk) && !has(&["Could not read from remote repository"]) => {
+            refusal(output);
+            Error::Io
+        }
+        _ if has(UNTRUSTED) => Error::Untrusted,
         _ if has(ACCESS) => Error::NoAccess,
         _ if has(OFFLINE) => Error::Offline,
         _ => refusal(output),
@@ -64,22 +91,34 @@ fn unreachable(output: &Output) -> Error {
 }
 
 /// An address without the name and the password it may contain.
-fn readable(address: &str) -> String {
-    let address = address.split_once("://").map_or(address, |(_, rest)| rest);
-    let address = address.rsplit_once('@').map_or(address, |(_, rest)| rest);
+pub(super) fn readable(address: &str) -> String {
+    // A `@` in the path must not hide where the address really leads.
+    let address = match address.split_once("://") {
+        Some((_, rest)) => {
+            let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            host.rsplit_once('@').map_or(host, |(_, rest)| rest).to_owned() + path
+        }
+        None => address.split_once('@').map_or(address, |(_, rest)| rest).to_owned(),
+    };
     let address = address.split(['?', '#']).next().unwrap_or_default();
     address.trim_end_matches('/').trim_end_matches(".git").to_owned()
 }
 
 impl Repository<'_> {
-    fn network(&self, args: &[&str]) -> Result<Output, Error> {
+    /// A command that reaches other computers, and never asks in a terminal.
+    pub(super) fn online(&self, args: &[&str]) -> Result<Command, Error> {
         let mut command = self.command(args);
         let chosen = ["GIT_SSH_COMMAND", "GIT_SSH"].iter().any(|name| env::var_os(name).is_some());
         if !chosen && self.setting("core.sshCommand")?.is_none() {
             // Otherwise SSH can wait forever for an answer to a question nobody sees.
             command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
         }
-        self.network.run(command.stdin(Stdio::null()))
+        command.stdin(Stdio::null());
+        Ok(command)
+    }
+
+    fn network(&self, args: &[&str]) -> Result<Output, Error> {
+        self.network.run(&mut self.online(args)?)
     }
 
     fn shared(&self) -> Result<Shared, Error> {
@@ -329,7 +368,10 @@ impl Repository<'_> {
         }
         let answer = text(&output.stdout);
         // Two versions sent in the same instant: the shared project was changing under ours.
-        if ["cannot lock ref", "failed to update ref"].iter().any(|words| answer.contains(words)) {
+        // The words changed with Git 2.51, and they are the ones of the server.
+        const MOVED: [&str; 4] =
+            ["cannot lock ref", "failed to update ref", "incorrect old value", "reference already exists"];
+        if MOVED.iter().any(|words| answer.contains(words)) {
             Ok(false)
         } else if answer.contains("[remote rejected]") {
             refusal(&output);
@@ -639,6 +681,29 @@ mod tests {
     fn hides_names_and_passwords_of_the_address() {
         assert_eq!(readable("https://anna:se@greto@github.com/gruppo/articolo.git"), "github.com/gruppo/articolo");
         assert_eq!(readable("git@github.com:gruppo/articolo.git"), "github.com:gruppo/articolo");
+        assert_eq!(readable("https://example.org/@github.com/articolo"), "example.org/@github.com/articolo");
+        assert_eq!(readable("git@example.org:x@github.com/articolo"), "example.org:x@github.com/articolo");
+        assert_eq!(readable("git@example.org:x@github.com"), "example.org:x@github.com");
+    }
+
+    #[test]
+    fn tells_the_disk_the_access_and_the_certificate_apart() {
+        for (message, expected) in [
+            ("error: unable to create file main.tex: Permission denied\nfatal: unable to checkout working tree", Error::Io),
+            ("fatal: could not create work tree dir 'new': Permission denied", Error::Io),
+            ("fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output", Error::Io),
+            ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", Error::NoAccess),
+            ("error: cannot open /srv/a.git/HEAD: Permission denied\nfatal: Could not read from remote repository.", Error::NoAccess),
+            ("remote: Permission to anna/articolo.git denied to marco.\nfatal: unable to access 'https://github.com/anna/articolo.git/': The requested URL returned error: 403", Error::NoAccess),
+            ("fatal: unable to access 'https://git.lan/a.git/': SSL certificate problem: self-signed certificate", Error::Untrusted),
+            ("fatal: unable to access 'https://git.lan/a.git/': schannel: SEC_E_UNTRUSTED_ROOT (0x80090325) - Catena", Error::Untrusted),
+            ("fatal: unable to access 'https://git.lan/a.git/': schannel: CertGetNameString() failed to match connection hostname (git.lan) against server certificate names", Error::Untrusted),
+            ("fatal: unable to access 'https://git.lan/a.git/': server certificate verification failed. CAfile: none CRLfile: none", Error::Untrusted),
+            ("fatal: unable to access 'https://git.lan/a.git/': Could not resolve host: git.lan", Error::Offline),
+        ] {
+            let output = Output { status: Default::default(), stdout: Vec::new(), stderr: message.into() };
+            assert_eq!(unreachable(&output), expected, "{message}");
+        }
     }
 
     #[test]

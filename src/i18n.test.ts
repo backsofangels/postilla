@@ -11,5 +11,5 @@ test("Italian and English have the same keys and placeholders", () => {
 
 test("the interface never uses Git words", () => {
   const text = Object.values({ ...it }).concat(Object.values(en)).join("\n");
-  expect(text).not.toMatch(/\b(commit|push|pull|merge|branch)/i);
+  expect(text).not.toMatch(/\b(commit|push|pull|merge|branch|clon|repositor|remot|token|ssh)/i);
 });
