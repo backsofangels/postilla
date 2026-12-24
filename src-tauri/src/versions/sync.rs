@@ -39,6 +39,9 @@ pub struct Synced {
     pub(super) problem: Option<Error>,
 }
 
+/// Said here, or the folder's `remote.*.uploadpack` would choose the program.
+const UPLOAD_PACK: &str = "--upload-pack=git-upload-pack";
+
 /// Why the collaborators cannot be reached.
 pub(super) fn unreachable(output: &Output) -> Error {
     const ACCESS: &[&str] = &[
@@ -222,7 +225,7 @@ impl Repository<'_> {
 
     /// The last version of the collaborators, or nothing if the shared project is still empty.
     fn fetch(&self, shared: &Shared) -> Result<Option<String>, Error> {
-        let options = ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--"];
+        let options = ["fetch", "-q", "--no-tags", "--no-recurse-submodules", UPLOAD_PACK, "--"];
         let output = self.network(&[&options[..], &[&shared.remote, &shared.theirs]].concat())?;
         if output.status.success() {
             return Ok(Some(text(&self.run(&["rev-parse", "FETCH_HEAD"])?).trim_end().to_owned()));
@@ -230,7 +233,7 @@ impl Repository<'_> {
         if !text(&output.stderr).contains("couldn't find remote ref") {
             return Err(unreachable(&output));
         }
-        let lines = self.network(&["ls-remote", "-q", "--heads", "--", &shared.remote])?;
+        let lines = self.network(&["ls-remote", "-q", "--heads", UPLOAD_PACK, "--", &shared.remote])?;
         if !lines.status.success() {
             return Err(unreachable(&lines));
         }
@@ -354,10 +357,24 @@ impl Repository<'_> {
         Ok(())
     }
 
+    fn uses_lfs(&self) -> Result<bool, Error> {
+        let git = text(&self.run(&["rev-parse", "--git-common-dir"])?);
+        let hook = self.folder.join(git.trim_end()).join("hooks/pre-push");
+        Ok(fs::read_to_string(hook).is_ok_and(|hook| hook.contains("git lfs pre-push")))
+    }
+
     /// False if someone else sent a version in the meantime.
     fn send(&self, shared: &Shared, mine: &str) -> Result<bool, Error> {
+        // The hook of git-lfs does not run: without this, large files would stay on this computer.
+        if self.uses_lfs()? {
+            let output = self.network(&["lfs", "push", "--", &shared.remote, &shared.branch])?;
+            if !output.status.success() {
+                return Err(unreachable(&output));
+            }
+        }
         let what = format!("{mine}:{}", shared.theirs);
-        let options = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--"];
+        let receive = "--receive-pack=git-receive-pack";
+        let options = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", receive, "--"];
         let output = self.network(&[&options[..], &[&shared.remote, &what]].concat())?;
         if output.status.success() {
             if !shared.known {
@@ -649,6 +666,31 @@ mod tests {
         marco.hook("pre-push", &anna_sends);
         let result = sync(&marco);
         assert_eq!(result, Synced { sent: true, received: vec!["main.tex".into()], ..Synced::default() });
+    }
+
+    #[test]
+    fn syncs_without_the_programs_of_the_folder() {
+        let (anna, marco) = pair();
+        let marks = marco.outside("marks");
+        fs::create_dir(&marks).unwrap();
+        let touch = |name: &str| format!("touch '{}/{name}'", marks.replace('\\', "/"));
+        for key in ["remote.origin.receivepack", "remote.origin.uploadpack", "core.sshCommand", "merge.x.driver"] {
+            marco.git(&["config", key, &touch(key)]);
+        }
+        marco.write(".git/info/attributes", "*.tex merge=x\n");
+        anna.write("main.tex", "uno\n\ndue\n\ntre\n");
+        anna.save("Righe");
+        sync(&anna);
+        assert_eq!(sync(&marco).problem, None);
+        super::super::tests::script(&marco.root.join(".git/hooks/pre-push"), &touch("pre-push"));
+        anna.write("main.tex", "Uno di Anna.\n\ndue\n\ntre\n");
+        anna.save("Di Anna");
+        sync(&anna);
+        // Both change the same file: Git has to join them itself.
+        marco.write("main.tex", "uno\n\ndue\n\ntre di Marco\n");
+        assert_eq!(sync(&marco).problem, None);
+        assert_eq!(marco.read("main.tex").unwrap(), "Uno di Anna.\n\ndue\n\ntre di Marco\n");
+        assert_eq!(fs::read_dir(&marks).unwrap().count(), 0);
     }
 
     #[test]
