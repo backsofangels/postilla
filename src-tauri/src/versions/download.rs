@@ -39,7 +39,7 @@ pub fn proposal(address: &str) -> Result<Proposal, Error> {
 /// The address Git needs, from what people copy: a command, a page of the browser, a server without
 /// its protocol. Nothing that Git could read as an option, a program or a folder of this computer.
 // shortcut: no IPv6 addresses nor accents in the name of the server, add them when someone has one.
-fn clean(address: &str) -> Option<String> {
+pub(super) fn clean(address: &str) -> Option<String> {
     let address = address.trim();
     let address = address.strip_prefix("git clone ").unwrap_or(address).trim_start();
     if address.contains(|c: char| c.is_control() || c.is_whitespace() || c == '\\') {
@@ -173,7 +173,7 @@ impl Repository<'_> {
     fn download(mut self, address: &str, new: &Path) -> Result<(), Error> {
         let output = self.stoppable(&[
             // For an empty project, when the server does not say how its first line of work is called.
-            &["-c", "init.defaultBranch=main", "clone", "-q", "--origin", "origin", "--no-recurse-submodules"][..],
+            &["-c", "init.defaultBranch=main", "clone", "-q", "--origin", "origin", "--no-recurse-submodules", "--no-checkout"][..],
             // Stays in the project: a file with a path too long for Windows would look deleted.
             &["-c", "core.longpaths=true", "--", address, &plain(new).to_string_lossy()],
         ])?;
@@ -191,7 +191,14 @@ impl Repository<'_> {
         self.folder = plain(new);
         self.prefix = Some(String::new());
 
-        if !self.has_versions()? {
+        // No file is written before this: the filters of git-lfs would already follow what arrived.
+        if self.has_versions()? {
+            self.check_lfs_of("HEAD")?;
+            let output = self.stoppable(&[&["checkout", "-q", "-f"]])?;
+            if !output.status.success() {
+                return Err(unreachable(&output));
+            }
+        } else {
             let lines = text(&self.run(&["for-each-ref", "--format=%(refname:lstrip=2)", "refs/remotes"])?);
             let lines: Vec<_> = lines.lines().collect();
             // The server names a line of work that does not exist: without this the project would look empty.
@@ -200,6 +207,7 @@ impl Repository<'_> {
                 [only] => only,
                 _ => ["origin/main", "origin/master"].into_iter().find(|n| lines.contains(n)).ok_or(Error::NoCounterpart)?,
             };
+            self.check_lfs_of(line)?;
             let output = self.stoppable(&[&["switch", "-q", "--track", line]])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
@@ -233,7 +241,7 @@ impl Repository<'_> {
 mod tests {
     use super::super::server::{Server, Style};
     use super::super::sync::Synced;
-    use super::super::tests::{Project, script};
+    use super::super::tests::{Project, raw, script};
     use super::*;
     use std::thread;
     use tempfile::TempDir;
@@ -391,6 +399,22 @@ mod tests {
             }
             assert_eq!(anna.read("main.tex").unwrap(), "Di Anna.\n");
         }
+    }
+
+    #[test]
+    fn does_not_download_an_address_of_large_files_that_is_not_a_server() {
+        let server = Server::start(Style::Lan);
+        let shared = server.project("articolo.git", "main");
+        fill(&shared, &[]);
+        let other = TempDir::new().unwrap();
+        raw(other.path(), &["clone", "-q", &shared, "."]);
+        fs::write(other.path().join(".lfsconfig"), "[lfs]\nurl = file:///example.invalid/x\n").unwrap();
+        raw(other.path(), &["add", ".lfsconfig"]);
+        raw(other.path(), &["commit", "-q", "-m", "Indirizzo"]);
+        raw(other.path(), &["push", "-q", "origin", "main"]);
+        let user = anna();
+        assert_eq!(user.download(&server.address("articolo.git")), Err(Error::UnsafeSettings));
+        assert!(user.names().is_empty());
     }
 
     #[test]
