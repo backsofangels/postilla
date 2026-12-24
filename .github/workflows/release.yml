@@ -13,6 +13,8 @@ permissions:
 jobs:
   build:
     strategy:
+      # Every system says what is wrong with it, in one run.
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
