@@ -1,9 +1,11 @@
-# Pushing a tag such as v0.1.0 builds the app for every system and publishes a GitHub release.
+# Pushing a tag such as v0.1.0 builds the app for every system and prepares a draft GitHub release,
+# which a person publishes. Started by hand, it only builds: to try it before the tag.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,6 +36,7 @@ jobs:
         with:
           node-version: 24
       - name: Check that the tag is the version of the app
+        if: github.ref_type == 'tag'
         run: |
           version="v$(node -p 'require("./src-tauri/tauri.conf.json").version')"
           if [ "$GITHUB_REF_NAME" != "$version" ]; then
@@ -72,6 +75,7 @@ jobs:
   # Only when every system is ready, so a release is never incomplete.
   publish:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -80,11 +84,11 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish the release
+      - name: Prepare the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           ls -l packages
           title=$(basename packages/*.exe .exe)
-          gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --title "$title" --generate-notes
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "$title" --generate-notes
