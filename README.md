@@ -14,7 +14,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere che:
 
-- i pacchetti, quando ci sono, stanno nelle [release](https://github.com/backsofangels/postilla/releases), non sono firmati e usano Git e LaTeX del computer;
+- non ci sono pacchetti preparati in automatico; quelli costruiti dal codice non sono firmati e usano Git e LaTeX del computer;
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS; TeX Live non è ancora stato verificato;
 - un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
 - l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
@@ -123,19 +123,9 @@ design/                 bozzetti
 
 L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 
-### Pubblicare una versione
+### Controlli automatici e pacchetti
 
-1. Si aggiorna il numero in `package.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json`.
-2. Dopo il merge in `main` si invia un tag con lo stesso numero:
-
-   ```sh
-   git tag v0.1.1
-   git push origin v0.1.1
-   ```
-
-GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e prepara una bozza nelle [release](https://github.com/backsofangels/postilla/releases), da pubblicare a mano, con il nome `postilla-v0.1.1-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
-
-I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux. Non prepara pacchetti: si costruiscono sul proprio computer con `npm run tauri build`, sul sistema a cui sono destinati. I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
 
 ## Prossimi passi
 
