@@ -18,16 +18,38 @@ use symbols::Symbols;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-use versions::{Author, Change, Comparison, Resolution, Status, Synced, Version, Versions};
+use versions::{Author, Change, Comparison, Downloads, Proposal, Resolution, Status, Synced, Version, Versions};
 
-/// The open project folder. Only the folder dialog can change it, so the web
-/// side cannot reach files the user did not choose.
+/// The open project folder. Only the folder dialog can change it, or a project just downloaded in a new
+/// folder, so the web side cannot reach files the user did not choose.
 #[derive(Default)]
 struct Root(Mutex<Option<PathBuf>>);
 
 impl Root {
     fn get(&self) -> Result<PathBuf, Error> {
         self.0.lock().unwrap().clone().ok_or(Error::Missing)
+    }
+
+    /// Returns the folder name.
+    fn open(&self, folder: PathBuf) -> Result<String, Error> {
+        let folder = folder.canonicalize()?;
+        let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
+        *self.0.lock().unwrap() = Some(folder);
+        Ok(name)
+    }
+}
+
+/// Where the shared projects go, if the user chose it. Like `Root`, the web side cannot set it.
+#[derive(Default)]
+struct SharedFolder(Mutex<Option<PathBuf>>);
+
+impl SharedFolder {
+    fn get(&self, app: &AppHandle) -> Result<PathBuf, Error> {
+        if let Some(folder) = self.0.lock().unwrap().clone() {
+            return Ok(folder);
+        }
+        let documents = app.path().document_dir().ok().filter(|folder| folder.is_dir());
+        documents.or_else(|| app.path().home_dir().ok()).ok_or(Error::Missing)
     }
 }
 
@@ -37,10 +59,47 @@ fn open_folder(window: WebviewWindow, root: State<Root>) -> Result<Option<String
     let Some(picked) = window.dialog().file().set_parent(&window).blocking_pick_folder() else {
         return Ok(None);
     };
-    let folder = picked.into_path().map_err(|_| Error::Io)?.canonicalize()?;
-    let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
-    *root.0.lock().unwrap() = Some(folder);
-    Ok(Some(name))
+    root.open(picked.into_path().map_err(|_| Error::Io)?).map(Some)
+}
+
+#[tauri::command(async)]
+fn shared_name(address: &str) -> Result<Proposal, Error> {
+    versions::proposal(address)
+}
+
+#[tauri::command(async)]
+fn shared_folder(app: AppHandle, folder: State<SharedFolder>) -> Result<String, Error> {
+    Ok(folder.get(&app)?.to_string_lossy().into_owned())
+}
+
+/// Returns the new folder, or nothing if the user closes the dialog.
+#[tauri::command(async)]
+fn choose_shared_folder(window: WebviewWindow, folder: State<SharedFolder>) -> Result<Option<String>, Error> {
+    let Some(picked) = window.dialog().file().set_parent(&window).blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let picked = picked.into_path().map_err(|_| Error::Io)?;
+    let shown = picked.to_string_lossy().into_owned();
+    *folder.0.lock().unwrap() = Some(picked);
+    Ok(Some(shown))
+}
+
+/// Downloads a shared project in a new folder and opens it. Returns the folder name.
+#[tauri::command(async)]
+fn open_shared(
+    app: AppHandle,
+    root: State<Root>,
+    folder: State<SharedFolder>,
+    downloads: State<Downloads>,
+    address: &str,
+    name: &str,
+) -> Result<String, Error> {
+    root.open(downloads.download(&folder.get(&app)?, address, name)?)
+}
+
+#[tauri::command(async)]
+fn stop_shared(downloads: State<Downloads>) {
+    downloads.stop();
 }
 
 #[tauri::command(async)]
@@ -250,11 +309,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Root::default())
+        .manage(SharedFolder::default())
+        .manage(Downloads::default())
         .manage(Compiler::default())
         .manage(Versions::default())
         .manage(LastReplacement::default())
         .invoke_handler(tauri::generate_handler![
             open_folder,
+            shared_name,
+            shared_folder,
+            choose_shared_folder,
+            open_shared,
+            stop_shared,
             list_folder,
             read_file,
             save_file,
@@ -290,6 +356,7 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 app.state::<Compiler>().stop();
                 app.state::<Versions>().stop();
+                app.state::<Downloads>().stop();
             }
         });
 }

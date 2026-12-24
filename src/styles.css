@@ -524,6 +524,44 @@ dialog p:empty {
   overflow-wrap: anywhere;
 }
 
+#shared-content,
+#shared-details,
+#shared-running {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* While downloading, only what is useful stays. */
+#shared-content[inert] > :not(.heading),
+#shared-content[inert] #shared-close {
+  display: none;
+}
+
+#shared progress {
+  width: 100%;
+  accent-color: var(--blue);
+}
+
+#shared .already {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+#shared-hint,
+#shared-folder {
+  color: var(--muted);
+}
+
+#shared [aria-invalid="true"] {
+  border-color: #8a1c1c;
+}
+
 #history,
 #conflicts {
   width: 100%;

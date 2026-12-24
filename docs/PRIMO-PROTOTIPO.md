@@ -9,6 +9,7 @@ Obiettivo: scrivere un articolo, vederne il PDF e non perdere nessuna versione, 
 4. **Sincronizza.** Con un remoto già configurato, usando le credenziali Git del computer. In caso di conflitto, i file non cambiano finché l'utente non sceglie.
 5. **Scegli il testo.** Le frasi cambiate da entrambi si scelgono una per una, con l'anteprima. Le altre si uniscono da sole.
 6. **Commenti.** A margine, accanto al testo, con risposte. Il formato è in `POSTILLE.md`.
+7. **Progetto condiviso.** Si apre dal suo indirizzo, usando le credenziali Git del computer. Se lo scaricamento non riesce o si interrompe, il progetto già aperto resta com'era. Da provare con GitHub, GitLab e un server in rete locale.
 
 Tra la tappa 3 e la 4 si aggiunge il blocco **Scrittura**: ricerca e sostituzione, gestione dei file, suggerimenti mentre si scrive.
 

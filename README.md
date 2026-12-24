@@ -16,8 +16,8 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 
 - non ci sono pacchetti da scaricare: si avvia dal codice;
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
-- il repository condiviso va clonato o collegato con Git, perché l'app non lo fa ancora;
-- la sincronizzazione è stata provata con repository locali, non ancora con GitHub o servizi simili.
+- un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
+- l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
 
 ## Funzionalità
 
@@ -35,6 +35,7 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 
 ### Versioni e collaborazione
 
+- Apertura di un progetto condiviso dal suo indirizzo, senza passare dal terminale.
 - Versioni con un nome, confrontabili parola per parola. Tornare a una versione precedente ne crea una nuova.
 - Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
 - Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
@@ -66,11 +67,9 @@ Il primo avvio compila la parte in Rust e può richiedere qualche minuto.
 
 ### Aprire un progetto condiviso
 
-```sh
-git clone <indirizzo-del-repository>
-```
+Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un collega, oppure quello della pagina del progetto nel browser, e si preme "Scarica e apri". Se il progetto è già sul computer, basta "Apri una cartella".
 
-Poi si apre la cartella da Postilla. "Sincronizza" usa gli accessi già configurati in Git su quel computer.
+Postilla usa gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
 
 ## Come tratta il repository
 
@@ -94,7 +93,7 @@ src-tauri/src/
   symbols.rs            etichette e citazioni per i suggerimenti
   compile.rs            compilazione LaTeX
   versions.rs           versioni e confronti
-  versions/             sincronizzazione e conflitti
+  versions/             apertura di un progetto condiviso, sincronizzazione e conflitti
   comments.rs           commenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
 design/                 bozzetti
@@ -117,6 +116,7 @@ L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 - Modifiche degli altri mostrate a margine
 - Varianti di un articolo
 - Accesso a GitHub e inviti dall'app
+- Condivisione di un progetto che è solo sul proprio computer
 - Passaggio dal testo al punto corrispondente del PDF, con SyncTeX
 
 Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).
