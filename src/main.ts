@@ -58,14 +58,23 @@ function showProblem(error: unknown, unsaved?: "first" | "copy-failed") {
 
 function hideProblem() {
   $("problem").hidden = true;
+  $("discard").hidden = true;
 }
 
 function showFile(path: string, text: string, cursor = path === current?.path ? view.state.selection.main.head : 0) {
   const file: Autosave = new Autosave(path, text, writeFile, (result) => {
     if (file !== current) return;
     if (typeof result === "object") {
-      $("status").textContent = t("status.unsaved");
-      showProblem(result.error, "first");
+      const inUse = result.error === "in_use";
+      // The compilation holds the file: not a problem to solve, the save is only late.
+      if (inUse && preview.running) {
+        $("status").textContent = t("status.waiting");
+        if ($("discard").hidden) hideProblem();
+      } else {
+        $("status").textContent = t("status.unsaved");
+        // A retry must not take away the choice offered after a failed copy.
+        if (!inUse || $("discard").hidden) showProblem(result.error, "first");
+      }
     } else {
       $("status").textContent = t(`status.${result}`);
       clearTimeout(compileTimer);
@@ -105,6 +114,9 @@ function showInPdf() {
   view.focus();
   preview.reveal(current.path, view.state.doc.lineAt(view.state.selection.main.head).number);
 }
+
+/** Saves before going on with something the user asked for. */
+const saveNow = async () => !current || current.flushPausing(preview);
 
 /** Compiles what is on disk, so it saves first. */
 async function compile() {
@@ -151,7 +163,7 @@ async function openFile(path: string, line?: number, from?: number, to?: number)
   if (line && path === current?.path) return goToLine(line, from, to);
   try {
     const text = await readFile(path);
-    if (current && !(await current.flush())) return;
+    if (!(await saveNow())) return;
     // A later click wins over a slow file.
     if (request !== lastRequest || path === current?.path) return;
     showFile(path, text);
@@ -276,7 +288,7 @@ async function openFolder() {
   // Blocked from the start: nothing else may resume the preview while the folder dialog is open.
   await blocking(async () => {
     try {
-      if (current && !(await current.flush())) return;
+      if (!(await saveNow())) return;
       if (!(await leaveComments())) return;
       // No run, queued or new, may reach the new project with the permissions of the old one.
       await preview.pause();
@@ -356,7 +368,7 @@ async function discard() {
 
 /** Saves the open text and runs `work` while nothing reads the files. False if it cannot save. */
 async function changing(work: () => Promise<void>) {
-  if (current && !(await current.flush())) return false;
+  if (!(await saveNow())) return false;
   clearTimeout(compileTimer);
   await preview.pause();
   try {
@@ -424,7 +436,7 @@ $("resolved").onclick = () => ($("resolved").ariaPressed = String(comments.toggl
 const search = new ProjectSearch({
   openAt: openFile,
   changing,
-  flush: async () => !current || current.flush(),
+  flush: saveNow,
   focusText: () => current && view.focus(),
 });
 const files = new Files({
@@ -470,7 +482,7 @@ const setup: Setup = new Setup({
 });
 
 new Sync({
-  flush: async () => !current || current.flush(),
+  flush: saveNow,
   changing,
   say: (text) => ($("status").textContent = text),
 });
@@ -485,7 +497,7 @@ new Shared({
 
 new Versions({
   name: () => $("project-name").textContent!,
-  flush: async () => !current || current.flush(),
+  flush: saveNow,
   pause: () => {
     clearTimeout(compileTimer);
     return preview.pause();
@@ -547,5 +559,5 @@ window.addEventListener("beforeunload", (event) => {
   event.preventDefault();
 });
 getCurrentWindow().onCloseRequested(async (event) => {
-  if ((current && !(await current.flush())) || !(await leaveComments())) event.preventDefault();
+  if (!(await saveNow()) || !(await leaveComments())) event.preventDefault();
 });

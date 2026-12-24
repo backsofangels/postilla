@@ -60,6 +60,10 @@ export class Preview {
     this.#showEmpty();
   }
 
+  get running() {
+    return this.#running;
+  }
+
   /** Of the PDF in view, or of the first one while it waits for the permission. */
   get main() {
     return this.#main || this.#waiting;

@@ -245,6 +245,21 @@ mod tests {
         assert_eq!(save(&root, "main.tex", "mio", &before), Err(Error::Missing));
     }
 
+    /// pdfLaTeX opens its input like this: others may read and write, not replace.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_is_in_use_and_stays_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_temp, root) = project();
+        let held = OpenOptions::new().read(true).share_mode(1 | 2).open(root.join("main.tex")).unwrap();
+        assert_eq!(save(&root, "main.tex", "nuovo", "Perché\r\nsì\r\n"), Err(Error::InUse));
+        assert_eq!(read(&root, "main.tex").unwrap(), "Perché\r\nsì\r\n");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 3, "no temporary file left");
+        drop(held);
+        save(&root, "main.tex", "nuovo", "Perché\r\nsì\r\n").unwrap();
+        assert_eq!(read(&root, "main.tex").unwrap(), "nuovo");
+    }
+
     #[test]
     fn refuses_a_read_only_file() {
         let (_temp, root) = project();
