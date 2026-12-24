@@ -18,7 +18,10 @@
     <main id="start">
       <h1 class="brand">Postilla<span>*</span></h1>
       <p data-t="start.intro"></p>
-      <button class="primary" data-open-folder data-t="folder.open"></button>
+      <div class="choice">
+        <button class="primary" data-open-folder data-t="folder.open"></button>
+        <button data-open-shared data-t="shared.open"></button>
+      </div>
     </main>
 
     <div id="project" hidden>
@@ -26,7 +29,7 @@
         <span class="brand">Postilla<span>*</span></span>
         <strong id="project-name"></strong>
         <span id="status" role="status"></span>
-        <button data-open-folder data-t="folder.openAnother"></button>
+        <button data-open-shared data-t="shared.openAnother"></button>
         <button id="open-history" data-t="history.title"></button>
         <button id="open-save" data-t="save.open"></button>
         <button id="open-sync" class="primary" data-t="sync.open"></button>
@@ -51,8 +54,11 @@
         <div class="bar">
           <span id="pdf-status" role="status"></span>
           <button id="pdf-stop" data-t="pdf.stop" hidden></button>
+          <button id="pdf-show" data-t="pdf.show" title="Ctrl+Shift+Enter" hidden></button>
           <button id="pdf-compile" data-t="pdf.compile" title="Ctrl+Enter"></button>
+          <button id="pdf-options" data-t="pdf.options" data-t-label="pdf.optionsTitle" hidden></button>
         </div>
+        <p id="pdf-note" role="status"></p>
         <ul id="pdf-problems" hidden></ul>
         <div class="pages">
           <div id="pdf-pages" tabindex="0"><div class="pdfViewer"></div></div>
@@ -94,6 +100,28 @@
         <button class="primary" data-t="files.create"></button>
       </form>
       <p id="create-problem" class="problem" role="alert"></p>
+    </dialog>
+
+    <dialog id="setup" class="panel" aria-labelledby="setup-title">
+      <div class="heading">
+        <h2 id="setup-title" data-t="setup.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="setup-form">
+        <label for="setup-main" data-t="setup.main"></label>
+        <select id="setup-main" aria-describedby="setup-main-hint"></select>
+        <p id="setup-main-hint"></p>
+        <label for="setup-engine" data-t="setup.engine"></label>
+        <select id="setup-engine" aria-describedby="setup-engine-hint setup-opens">
+          <option value="pdflatex" data-t="engine.pdflatex"></option>
+          <option value="xelatex" data-t="engine.xelatex"></option>
+          <option value="lualatex" data-t="engine.lualatex"></option>
+        </select>
+        <p id="setup-engine-hint" data-t="setup.engineHint"></p>
+        <p id="setup-opens"></p>
+        <button class="primary" aria-describedby="setup-opens" data-t="setup.apply"></button>
+      </form>
+      <p id="setup-problem" class="problem" role="alert"></p>
     </dialog>
 
     <dialog id="item" class="panel" aria-labelledby="item-title">
@@ -191,6 +219,44 @@
         <p data-t="conflicts.explain"></p>
         <div id="conflicts-list"></div>
       </main>
+    </dialog>
+
+    <dialog id="shared" class="panel" aria-labelledby="shared-title">
+      <div id="shared-content">
+        <div class="heading">
+          <h2 id="shared-title"></h2>
+          <button id="shared-close" data-close data-t="panel.close"></button>
+        </div>
+        <form id="shared-form">
+          <label for="shared-address" data-t="shared.address"></label>
+          <input id="shared-address" required pattern=".*\S.*" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="shared-hint shared-problem" data-t-placeholder="shared.example" />
+          <p id="shared-hint" data-t="shared.hint"></p>
+          <p id="shared-place" role="status"></p>
+          <div id="shared-details" hidden>
+            <label for="shared-name" data-t="shared.name"></label>
+            <input id="shared-name" autocomplete="off" spellcheck="false" aria-describedby="shared-problem" />
+            <div class="heading">
+              <div>
+                <h3 id="shared-where" data-t="files.where"></h3>
+                <p id="shared-folder"></p>
+              </div>
+              <button id="shared-choose" type="button" data-t="shared.choose" aria-labelledby="shared-choose shared-where" aria-describedby="shared-folder"></button>
+            </div>
+          </div>
+          <p id="shared-problem" role="alert"></p>
+          <button id="shared-confirm" class="primary" data-t="shared.confirm"></button>
+        </form>
+        <div class="already">
+          <span data-t="shared.already"></span>
+          <button data-open-folder data-t="folder.open"></button>
+        </div>
+      </div>
+      <p id="shared-status" role="status"></p>
+      <div id="shared-running" hidden>
+        <progress aria-labelledby="shared-status"></progress>
+        <p id="shared-sign-in" data-t="shared.signIn"></p>
+        <button id="shared-stop" data-t="sync.stop" aria-describedby="shared-status shared-sign-in"></button>
+      </div>
     </dialog>
 
     <dialog id="author" class="panel" aria-labelledby="author-title">

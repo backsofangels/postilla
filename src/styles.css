@@ -343,7 +343,7 @@ nav button[data-comments]::after {
 }
 
 #pdf-status {
-  flex: 1 1 160px;
+  flex-basis: 100%;
   color: var(--muted);
   line-height: 1.4;
 }
@@ -351,6 +351,36 @@ nav button[data-comments]::after {
 .bar button {
   height: 32px;
   padding: 0 12px;
+}
+
+#pdf-note {
+  flex: none;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+#pdf-note:not(:empty) {
+  margin: 0 16px 10px;
+}
+
+/* Read by screen readers only. */
+#pdf-note.clip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pdf-mark {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--selected);
+  mix-blend-mode: multiply;
+  outline: 2px solid var(--blue);
 }
 
 #pdf-problems {
@@ -522,6 +552,44 @@ dialog p:empty {
   color: var(--muted);
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+
+#shared-content,
+#shared-details,
+#shared-running {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* While downloading, only what is useful stays. */
+#shared-content[inert] > :not(.heading),
+#shared-content[inert] #shared-close {
+  display: none;
+}
+
+#shared progress {
+  width: 100%;
+  accent-color: var(--blue);
+}
+
+#shared .already {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+#shared-hint,
+#shared-folder {
+  color: var(--muted);
+}
+
+#shared [aria-invalid="true"] {
+  border-color: #8a1c1c;
 }
 
 #history,

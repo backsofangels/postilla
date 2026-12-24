@@ -2134,6 +2134,7 @@ dependencies = [
 name = "postilla"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "regex",
  "serde",
  "serde_json",

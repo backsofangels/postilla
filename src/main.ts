@@ -15,6 +15,8 @@ import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
+import { Setup } from "./setup";
+import { Shared } from "./shared";
 import { Sync } from "./sync";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
@@ -27,7 +29,11 @@ interface Entry {
 
 const view = new EditorView({ parent: $("editor") });
 const openFolders = new Set<string>();
-const preview = new Preview((path, line) => openFile(path, line));
+const preview: Preview = new Preview(
+  (path, line) => openFile(path, line),
+  () => updateShowInPdf(),
+  (main): Promise<string | undefined> => setup.useXelatex(main),
+);
 /** Long enough not to compile in the middle of a word. */
 const COMPILE_DELAY = 1500;
 let current: Autosave | undefined;
@@ -52,14 +58,23 @@ function showProblem(error: unknown, unsaved?: "first" | "copy-failed") {
 
 function hideProblem() {
   $("problem").hidden = true;
+  $("discard").hidden = true;
 }
 
 function showFile(path: string, text: string, cursor = path === current?.path ? view.state.selection.main.head : 0) {
   const file: Autosave = new Autosave(path, text, writeFile, (result) => {
     if (file !== current) return;
     if (typeof result === "object") {
-      $("status").textContent = t("status.unsaved");
-      showProblem(result.error, "first");
+      const inUse = result.error === "in_use";
+      // The compilation holds the file: not a problem to solve, the save is only late.
+      if (inUse && preview.running) {
+        $("status").textContent = t("status.waiting");
+        if ($("discard").hidden) hideProblem();
+      } else {
+        $("status").textContent = t("status.unsaved");
+        // A retry must not take away the choice offered after a failed copy.
+        if (!inUse || $("discard").hidden) showProblem(result.error, "first");
+      }
     } else {
       $("status").textContent = t(`status.${result}`);
       clearTimeout(compileTimer);
@@ -80,7 +95,28 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   $("status").textContent = "";
   hideProblem();
   markCurrent($("files"));
+  updateShowInPdf();
+  updateOptions();
+  preview.forget();
 }
+
+function updateOptions() {
+  $("pdf-options").hidden = !current || !symbols.documents.length;
+}
+
+function updateShowInPdf() {
+  $("pdf-show").hidden = !current || !preview.hasPdf;
+}
+
+function showInPdf() {
+  if (!current || $("pdf-show").hidden || $("project").hidden || document.querySelector("dialog:modal")) return;
+  search.close();
+  view.focus();
+  preview.reveal(current.path, view.state.doc.lineAt(view.state.selection.main.head).number);
+}
+
+/** Saves before going on with something the user asked for. */
+const saveNow = async () => !current || current.flushPausing(preview);
 
 /** Compiles what is on disk, so it saves first. */
 async function compile() {
@@ -96,6 +132,7 @@ async function compile() {
 
 async function loadSymbols() {
   symbols = await invoke<Symbols>("project_symbols").catch(() => symbols);
+  updateOptions();
 }
 
 /** The whole line, or a part of it. */
@@ -116,6 +153,9 @@ function closeFile() {
   $("hint").hidden = false;
   $("status").textContent = "";
   markCurrent($("files"));
+  updateShowInPdf();
+  updateOptions();
+  preview.forget();
 }
 
 async function openFile(path: string, line?: number, from?: number, to?: number) {
@@ -123,7 +163,7 @@ async function openFile(path: string, line?: number, from?: number, to?: number)
   if (line && path === current?.path) return goToLine(line, from, to);
   try {
     const text = await readFile(path);
-    if (current && !(await current.flush())) return;
+    if (!(await saveNow())) return;
     // A later click wins over a slow file.
     if (request !== lastRequest || path === current?.path) return;
     showFile(path, text);
@@ -198,6 +238,7 @@ async function refreshFiles() {
   await fillList(next, "");
   // Replacing an identical list would drop the click or the focus in progress.
   if (next.outerHTML !== $("files").outerHTML) $("files").replaceWith(next);
+  $("hint").textContent = t(next.children.length ? "editor.hint" : "editor.hintEmpty");
 }
 
 /** Picks up what other programs did while the window was in the background. */
@@ -225,27 +266,48 @@ async function leaveComments() {
   });
 }
 
+/** Forgets the old project. Nothing may wait before this: on disk the folder is already the new one. */
+function showProject(name: string) {
+  lastRequest++;
+  openFolders.clear();
+  clearTimeout(compileTimer);
+  changedSinceCompile = false;
+  preview.reset();
+  closeFile();
+  hideProblem();
+  search.close();
+  comments.reset();
+  symbols = NO_SYMBOLS;
+  $("project-name").textContent = name;
+  $("start").hidden = true;
+  $("project").hidden = false;
+  $("files").replaceChildren();
+}
+
 async function openFolder() {
-  if (current && !(await current.flush())) return;
-  if (!(await leaveComments())) return;
+  // Blocked from the start: nothing else may resume the preview while the folder dialog is open.
   await blocking(async () => {
     try {
-      const name = await invoke<string | null>("open_folder");
-      if (name === null) return;
-      lastRequest++;
-      openFolders.clear();
-      clearTimeout(compileTimer);
-      changedSinceCompile = false;
-      preview.reset();
-      closeFile();
-      hideProblem();
-      search.close();
-      comments.reset();
-      symbols = NO_SYMBOLS;
-      $("project-name").textContent = name;
-      $("start").hidden = true;
-      $("project").hidden = false;
-      $("files").replaceChildren();
+      if (!(await saveNow())) return;
+      if (!(await leaveComments())) return;
+      // No run, queued or new, may reach the new project with the permissions of the old one.
+      await preview.pause();
+      let name: string | null = null;
+      try {
+        name = await invoke<string | null>("open_folder");
+      } catch (error) {
+        preview.resume();
+        // Not compile(): its save would hide the message of this error.
+        if (current) preview.compile(current.path);
+        throw error;
+      }
+      preview.resume();
+      // The same project stays: what was cut short runs again.
+      if (name === null) {
+        compile();
+        return;
+      }
+      showProject(name);
       await refreshFiles();
     } catch (error) {
       showProblem(error);
@@ -306,7 +368,7 @@ async function discard() {
 
 /** Saves the open text and runs `work` while nothing reads the files. False if it cannot save. */
 async function changing(work: () => Promise<void>) {
-  if (current && !(await current.flush())) return false;
+  if (!(await saveNow())) return false;
   clearTimeout(compileTimer);
   await preview.pause();
   try {
@@ -374,7 +436,7 @@ $("resolved").onclick = () => ($("resolved").ariaPressed = String(comments.toggl
 const search = new ProjectSearch({
   openAt: openFile,
   changing,
-  flush: async () => !current || current.flush(),
+  flush: saveNow,
   focusText: () => current && view.focus(),
 });
 const files = new Files({
@@ -391,6 +453,8 @@ const files = new Files({
 async function replaced() {
   const file = current;
   preview.resume();
+  // From the first screen, a download that fails leaves no project.
+  if ($("project").hidden) return;
   await refreshFiles().catch(showProblem);
   if (!file) return;
   const text = await readFile(file.path).catch(() => undefined);
@@ -399,15 +463,41 @@ async function replaced() {
   if (current) compile();
 }
 
+const setup: Setup = new Setup({
+  view,
+  file: () => current,
+  documents: () => symbols.documents,
+  shown: (): string => preview.main,
+  show: showFile,
+  read: readFile,
+  write: writeFile,
+  hold: () => {
+    lastRequest++;
+    clearTimeout(compileTimer);
+    return preview.pause();
+  },
+  release: () => preview.resume(),
+  replaced,
+  compile,
+});
+
 new Sync({
-  flush: async () => !current || current.flush(),
+  flush: saveNow,
   changing,
+  say: (text) => ($("status").textContent = text),
+});
+
+new Shared({
+  flush: async () => !current || current.flush(),
+  leaveComments,
+  changing,
+  opened: showProject,
   say: (text) => ($("status").textContent = text),
 });
 
 new Versions({
   name: () => $("project-name").textContent!,
-  flush: async () => !current || current.flush(),
+  flush: saveNow,
   pause: () => {
     clearTimeout(compileTimer);
     return preview.pause();
@@ -427,7 +517,11 @@ for (const element of document.querySelectorAll<HTMLInputElement>("[data-t-place
   element.placeholder = t(element.dataset.tPlaceholder as Key);
 }
 for (const button of document.querySelectorAll<HTMLElement>("[data-open-folder]")) {
-  button.onclick = openFolder;
+  button.onclick = () => {
+    // Its problems are shown in the window behind.
+    button.closest("dialog")?.close();
+    openFolder();
+  };
 }
 for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]")) {
   button.onclick = () => button.closest("dialog")!.close();
@@ -435,6 +529,7 @@ for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]
 $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
 $("pdf-compile").onclick = compile;
+$("pdf-show").onclick = showInPdf;
 
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
@@ -453,7 +548,8 @@ window.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-    compile();
+    if (!event.shiftKey) compile();
+    else if (!event.repeat) showInPdf();
   }
 }, true); // Before the editor, where Ctrl+Enter adds a line.
 // Reloading the page (F5) would drop the text typed in the last second.
@@ -463,5 +559,5 @@ window.addEventListener("beforeunload", (event) => {
   event.preventDefault();
 });
 getCurrentWindow().onCloseRequested(async (event) => {
-  if ((current && !(await current.flush())) || !(await leaveComments())) event.preventDefault();
+  if (!(await saveNow()) || !(await leaveComments())) event.preventDefault();
 });

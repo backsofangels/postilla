@@ -2,6 +2,9 @@
 //! Nothing here rewrites history: going back to a version adds a new one.
 
 mod conflicts;
+mod download;
+#[cfg(test)]
+mod server;
 mod sync;
 
 use std::collections::HashSet;
@@ -17,6 +20,7 @@ use crate::comments;
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
+pub use download::{Downloads, Proposal, proposal};
 pub use sync::Synced;
 
 const PAGE: usize = 100;
@@ -37,6 +41,9 @@ const WORD: &str = r"[ \t]*(\\[a-zA-Z]+|[^[:space:][:punct:]]+|[[:punct:]])";
 pub struct Versions {
     turn: Mutex<()>,
     network: Runner,
+    /// Tests use hooks to make Git fail or to act in the middle of an operation.
+    #[cfg(test)]
+    run_hooks: std::sync::atomic::AtomicBool,
 }
 
 pub struct Repository<'a> {
@@ -44,6 +51,8 @@ pub struct Repository<'a> {
     folder: PathBuf,
     /// Where `folder` is in its repository: `None` without a repository, empty at the top.
     prefix: Option<String>,
+    /// Settings that win over the folder's own.
+    safe: Vec<String>,
     network: &'a Runner,
     _turn: MutexGuard<'a, ()>,
 }
@@ -118,10 +127,17 @@ impl Versions {
         let turn = self.turn.lock().unwrap();
         let git =
             search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
-        let mut repository = Repository { git, folder: plain(root), prefix: None, network: &self.network, _turn: turn };
+        let (folder, network, safe) = (plain(root), &self.network, Vec::new());
+        let mut repository = Repository { git, folder, prefix: None, safe, network, _turn: turn };
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
+            let settings = repository.run(&["config", "--show-scope", "--null", "--list"])?;
+            repository.safe = defused(&settings).ok_or(Error::GitRefused)?;
+            #[cfg(test)]
+            if self.run_hooks.load(std::sync::atomic::Ordering::Relaxed) {
+                repository.safe.retain(|setting| !setting.starts_with("core.hooksPath="));
+            }
         } else if !text(&output.stderr).contains("not a git repository") {
             return Err(refusal(&output));
         }
@@ -148,6 +164,69 @@ fn refusal(output: &Output) -> Error {
     }
 }
 
+/// A project can arrive as a zip with its own `.git`: what that folder would have Git start goes back to
+/// what the user chose elsewhere. `None` if that cannot be done. `remote.*.receivepack` and `uploadpack`
+/// are not here: only the options of `fetch` and `push` win over them.
+fn defused(listing: &[u8]) -> Option<Vec<String>> {
+    let parts = parts(listing);
+    let (mut mine, mut theirs) = (Vec::new(), Vec::new());
+    for pair in parts.as_chunks::<2>().0 {
+        let (key, value) = pair[1].split_once('\n').unwrap_or((&pair[1], ""));
+        let folder = matches!(pair[0].as_str(), "local" | "worktree");
+        if folder { &mut theirs } else { &mut mine }.push((key, value));
+    }
+    let chosen = |name: &str| mine.iter().rev().find(|(key, _)| *key == name).map(|(_, value)| *value);
+    let hooks = chosen("core.hookspath").unwrap_or("/dev/null");
+    let mut safe = vec![format!("core.hooksPath={hooks}"), "protocol.ext.allow=never".to_owned()];
+    let mut helpers = false;
+    for &(key, value) in &theirs {
+        let (section, rest) = key.split_once('.').unwrap_or((key, ""));
+        let (part, name) = rest.rsplit_once('.').unwrap_or(("", rest));
+        let starts = match (section, name) {
+            // The values of `git lfs install --local`.
+            ("filter", "clean" | "smudge" | "process") => !matches!(
+                value,
+                "git-lfs clean -- %f"
+                    | "git-lfs smudge -- %f"
+                    | "git-lfs smudge --skip -- %f"
+                    | "git-lfs filter-process"
+                    | "git-lfs filter-process --skip"
+            ),
+            ("diff", "external" | "command" | "textconv") | ("merge", "driver") => true,
+            ("core", "sshcommand" | "askpass" | "pager" | "editor" | "alternaterefscommand") => true,
+            // Git takes the first one it finds: nothing said later wins.
+            ("core", "gitproxy") => return None,
+            ("gpg", "program" | "defaultkeycommand") => true,
+            ("lfs", "path" | "clean" | "smudge") => !part.is_empty(),
+            ("credential", "helper") => {
+                helpers = true;
+                false
+            }
+            _ => false,
+        };
+        if !starts {
+            continue;
+        }
+        if key.contains('=') {
+            return None;
+        }
+        // An empty merge driver would keep one side only, silently.
+        let merged = if section == "merge" { "git merge-file --marker-size=%L %A %O %B" } else { "" };
+        let instead = chosen(key).unwrap_or(merged);
+        safe.push(format!("{key}={instead}"));
+        if section == "filter" && instead.is_empty() {
+            safe.push(format!("filter.{part}.required=false"));
+        }
+    }
+    // Helpers add up: the list is emptied, then filled again with the user's own.
+    if helpers {
+        safe.push("credential.helper=".to_owned());
+        let own = mine.iter().filter(|(key, _)| key.starts_with("credential.") && key.ends_with(".helper"));
+        safe.extend(own.map(|(key, value)| format!("{key}={value}")));
+    }
+    Some(safe)
+}
+
 /// The parts of a `-z` output.
 fn parts(bytes: &[u8]) -> Vec<String> {
     bytes.split(|b| *b == 0).filter(|part| !part.is_empty()).map(text).collect()
@@ -169,6 +248,7 @@ impl Repository<'_> {
             // Looking at a folder must not start a program chosen by that folder.
             .args(["-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.safecrlf=false"])
             .args(["-c", &format!("core.bigFileThreshold={MAX_TEXT}")])
+            .args(self.safe.iter().flat_map(|setting| ["-c", setting]))
             .args(args)
             .current_dir(&self.folder)
             .envs([("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_LITERAL_PATHSPECS", "1")])
@@ -176,6 +256,13 @@ impl Repository<'_> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Never the settings, the passwords or the windows of who runs the tests. A `gitconfig` above the
+        // project stands for the settings of its user.
+        #[cfg(test)]
+        command.envs([("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_ASKPASS", ""), ("GCM_INTERACTIVE", "never")]).env(
+            "GIT_CONFIG_GLOBAL",
+            self.folder.ancestors().map(|f| f.join("gitconfig")).find(|f| f.is_file()).unwrap_or("/dev/null".into()),
+        );
         command
     }
 
@@ -582,6 +669,11 @@ mod tests {
     }
 
     impl Project {
+        /// A project that already is in `temp`.
+        pub fn at(temp: TempDir, root: &Path) -> Self {
+            Project { _temp: temp, root: root.canonicalize().unwrap(), versions: Versions::default() }
+        }
+
         /// A folder with an awkward name and two files, without a history.
         fn new() -> Self {
             let temp = TempDir::new().unwrap();
@@ -637,6 +729,7 @@ mod tests {
 
         pub fn hook(&self, name: &str, text: &str) {
             script(&self.root.join(".git/hooks").join(name), text);
+            self.versions.run_hooks.store(true, std::sync::atomic::Ordering::Relaxed);
         }
 
         /// A path next to the project.
@@ -750,6 +843,56 @@ mod tests {
             assert!(project.clean());
             assert_eq!(project.open().restore(&kept, "Ancora", "-", None), Err(Error::NoChanges));
         }
+    }
+
+    #[test]
+    fn starts_nothing_that_the_folder_asks_for() {
+        let project = Project::started();
+        let marks = project.outside("marks");
+        fs::create_dir(&marks).unwrap();
+        let touch = |name: &str| format!("touch '{}/{name}'", marks.replace('\\', "/"));
+        project.write(".gitattributes", "*.tex filter=x diff=x merge=x\n");
+        for key in ["filter.x.clean", "filter.x.smudge", "filter.x.process", "diff.x.textconv", "diff.external"] {
+            project.git(&["config", key, &touch(key)]);
+        }
+        project.git(&["config", "filter.x.required", "true"]);
+        for name in ["post-index-change", "reference-transaction", "pre-commit", "post-commit", "post-merge"] {
+            script(&project.root.join(".git/hooks").join(name), &touch(name));
+        }
+        assert!(!project.clean());
+        project.save("Uno");
+        project.write("main.tex", "Uno due TRE.\n");
+        assert!(!project.clean());
+        project.save("Due");
+        let first = project.id("Inizio");
+        project.open().restore(&first, "Torna", "-", None).unwrap();
+        assert_eq!(fs::read_dir(&marks).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn puts_back_what_the_user_chose() {
+        let listing = [
+            ("global", "core.sshcommand\nssh -i chiave"),
+            ("global", "credential.helper\nmanager"),
+            ("local", "core.sshcommand\nrm"),
+            ("local", "credential.helper\n!rm"),
+            ("local", "merge.a.b.driver\nrm"),
+            ("local", "filter.lfs.clean\ngit-lfs clean -- %f"),
+            ("local", "lfs.customtransfer.x.path\nrm"),
+            ("local", "remote.origin.url\nhttps://example.invalid/r.git"),
+        ];
+        let listing: String = listing.iter().map(|(scope, entry)| format!("{scope}\0{entry}\0")).collect();
+        let expected = [
+            "core.hooksPath=/dev/null",
+            "protocol.ext.allow=never",
+            "core.sshcommand=ssh -i chiave",
+            "merge.a.b.driver=git merge-file --marker-size=%L %A %O %B",
+            "lfs.customtransfer.x.path=",
+            "credential.helper=",
+            "credential.helper=manager",
+        ];
+        assert_eq!(defused(listing.as_bytes()).unwrap(), expected);
+        assert_eq!(defused(b"local\0filter.a=b.clean\nrm\0"), None);
     }
 
     #[test]

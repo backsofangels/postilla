@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { explain, t } from "./i18n";
+import type { Engine } from "./magic";
 import { PdfView } from "./pdf";
 import { findProblems, type Problem } from "./problems";
+import type { Place } from "./reveal";
 
 interface Outcome {
   main: string;
@@ -9,6 +11,10 @@ interface Outcome {
   pdf: boolean;
   missing_tool: string | null;
   log: string;
+  requested: Engine;
+  used: Engine | "tectonic";
+  /** Nothing ran: the user has to trust the project first. */
+  needs_permission: boolean;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -32,8 +38,21 @@ export class Preview {
   #done = Promise.resolve();
   /** Changes with the project, so that late results of the old one are ignored. */
   #project = 0;
+  /** The last request to show a line: only its answer counts. */
+  #request = 0;
+  #noteFrame = 0;
+  /** Said by the next run, which otherwise empties the note. */
+  #nextNote = "";
+  /** Compiling can run code of the project: trusted until another project is opened. */
+  #trusted = false;
+  /** The document that waits for that permission. */
+  #waiting = "";
 
-  constructor(private openAt: (path: string, line: number) => void) {
+  constructor(
+    private openAt: (path: string, line: number) => void,
+    private shownChanged: () => void,
+    private useXelatex: (main: string) => Promise<string | undefined>,
+  ) {
     $("pdf-stop").onclick = () => {
       this.#again = false;
       invoke("stop_compile");
@@ -41,8 +60,55 @@ export class Preview {
     this.#showEmpty();
   }
 
+  get running() {
+    return this.#running;
+  }
+
+  /** Of the PDF in view, or of the first one while it waits for the permission. */
   get main() {
-    return this.#main;
+    return this.#main || this.#waiting;
+  }
+
+  get hasPdf() {
+    return this.#shown !== "none";
+  }
+
+  /** The line asked about is no longer the one in view. */
+  forget() {
+    this.#request++;
+    this.#note("");
+  }
+
+  /** Brings the PDF to where `line` of `path` is printed. It does not compile. */
+  async reveal(path: string, line: number) {
+    if (this.#shown === "none") return;
+    const request = ++this.#request;
+    this.#note("");
+    this.#pdf.unmark();
+    try {
+      const place = await invoke<Place | null>("find_in_pdf", { path, line });
+      if (request !== this.#request || !this.hasPdf) return;
+      // The note is empty here, so it cannot move the pages after they are centred.
+      this.#note("");
+      if (place && this.#pdf.reveal(place)) this.#note(t("pdf.page", { n: String(place.page) }), true);
+      else this.#note(t("pdf.notFound"));
+    } catch (error) {
+      if (request === this.#request) this.#note(explain(error));
+    }
+  }
+
+  /** Written a frame later, so that the same sentence is announced again. */
+  #note(text: string, unseen = false) {
+    cancelAnimationFrame(this.#noteFrame);
+    const note = $("pdf-note");
+    note.textContent = "";
+    note.classList.toggle("clip", unseen);
+    if (text) this.#noteFrame = requestAnimationFrame(() => (note.textContent = text));
+  }
+
+  #show(shown: "none" | "partial" | "good") {
+    this.#shown = shown;
+    this.shownChanged();
   }
 
   /** Compiles only if `path` belongs to another document than the one in view, or that one is old. */
@@ -50,7 +116,7 @@ export class Preview {
     const project = this.#project;
     try {
       const main = await invoke<string>("main_file", { path, shown: this.#main });
-      if (project === this.#project && (main !== this.#main || this.#stale)) await this.compile(path);
+      if (project === this.#project && (main !== (this.#waiting || this.#main) || this.#stale)) await this.compile(path);
     } catch (error) {
       if (project === this.#project && this.#shown === "none" && !this.#running) this.#say(explain(error));
     }
@@ -95,34 +161,85 @@ export class Preview {
     this.#again = false;
     if (this.#running) invoke("stop_compile");
     this.#main = "";
-    this.#shown = "none";
+    this.#waiting = "";
+    this.#trusted = false;
+    this.forget();
+    this.#show("none");
     this.#pdf.clear();
     this.#showEmpty();
   }
 
   async #run() {
     const project = this.#project;
-    this.#say(t("pdf.running"));
-    $("pdf-stop").hidden = false;
+    this.#note(this.#nextNote);
+    this.#nextNote = "";
+    const running = () => {
+      this.#say(t("pdf.running"));
+      $("pdf-stop").hidden = false;
+    };
+    // While waiting for the permission the answer comes at once, and saying this would only flicker.
+    const soon = this.#waiting ? setTimeout(running, 500) : (running(), undefined);
     const long = setTimeout(() => {
       if (project === this.#project) this.#say(t("pdf.runningLong"));
     }, LONG);
     try {
-      const outcome = await invoke<Outcome>("compile", { path: this.#path, shown: this.#main });
+      const outcome = await invoke<Outcome>("compile", {
+        path: this.#path,
+        shown: this.#main,
+        trusted: this.#trusted,
+      });
       if (project === this.#project) await this.#showOutcome(outcome, project);
     } catch (error) {
       if (project !== this.#project) return;
+      this.#waiting = "";
       this.#say(error === "stopped" ? t("pdf.stopped") : explain(error));
     } finally {
+      clearTimeout(soon);
       clearTimeout(long);
       $("pdf-stop").hidden = true;
     }
   }
 
+  /** The PDF in view stays as it is. */
+  #ask({ main }: Outcome) {
+    const below = main === this.#main ? { none: "", partial: t("pdf.partial"), good: t("pdf.keptLast") }[this.#shown] : "";
+    const status = `${t("pdf.needsPermission")} ${below}`.trim();
+    // Every save asks again: nothing is rebuilt or announced twice.
+    if ($("pdf-status").textContent !== status) this.#say(status);
+    if (this.#waiting === main) return;
+    this.#waiting = main;
+    const item = this.#item(t("pdf.trustWarning"));
+    item.className = "notice";
+    item.append(
+      this.#button(t("pdf.allowTrust"), () => {
+        this.#trusted = true;
+        const main = this.#waiting;
+        $("pdf-compile").focus();
+        // The question is answered: it goes away now, not at the end of the run.
+        this.#waiting = "";
+        $("pdf-problems").hidden = true;
+        $("pdf-compile").click();
+        // That saves the open file first, and does nothing without one.
+        if ($("editor").hidden) this.compile(main);
+      }),
+    );
+    $("pdf-problems").replaceChildren(item);
+    $("pdf-problems").hidden = false;
+  }
+
+  #button(text: string, onclick: () => void) {
+    const button = document.createElement("button");
+    button.textContent = text;
+    button.onclick = onclick;
+    return button;
+  }
+
   async #showOutcome(outcome: Outcome, project: number) {
+    if (outcome.needs_permission) return this.#ask(outcome);
+    this.#waiting = "";
     if (outcome.main !== this.#main) {
       this.#main = outcome.main;
-      this.#shown = "none";
+      this.#show("none");
       this.#pdf.clear();
     }
     // While the user is halfway through a command, the last good PDF is more useful than a broken one.
@@ -132,7 +249,9 @@ export class Preview {
         const data = await invoke<ArrayBuffer>("read_pdf");
         if (project !== this.#project) return;
         await this.#pdf.show(data);
-        this.#shown = outcome.ok ? "good" : "partial";
+        // An answer still on its way was found in the old PDF.
+        this.#request++;
+        this.#show(outcome.ok ? "good" : "partial");
       } catch {
         unreadable = true;
       }
@@ -148,14 +267,33 @@ export class Preview {
     this.#list(outcome);
   }
 
-  #list({ ok, main, log, missing_tool }: Outcome) {
+  #list({ ok, main, log, missing_tool, requested, used }: Outcome) {
     const items: HTMLElement[] = [];
     if (missing_tool) items.push(this.#item(t("tex.missingTool", { name: missing_tool })));
     const problems = findProblems(log);
     // The folder of the document is where LaTeX counts its paths from.
     const folder = main.slice(0, main.lastIndexOf("/") + 1);
-    for (const problem of problems) items.push(this.#problem(problem, folder));
-    if (!ok && !items.length) items.push(this.#item(t("tex.unknown")));
+    for (const problem of problems) {
+      const item = this.#problem(problem, folder);
+      if (problem.key === "tex.needsUnicode") {
+        const use = async () => {
+          const failed = await this.useXelatex(main);
+          if (!failed) return;
+          // The run that was cut short to write the choice starts again.
+          this.#nextNote = failed;
+          this.compile(this.#path);
+        };
+        item.append(this.#button(t("tex.useXelatex"), use));
+      }
+      items.push(item);
+    }
+    // Notices alone do not explain a failure.
+    if (!ok && items.every((item) => item.classList.contains("notice"))) items.unshift(this.#item(t("tex.unknown")));
+    if (requested === "lualatex" && used === "tectonic") {
+      const item = this.#item(t("tex.luaWithTectonic"));
+      item.className = "notice";
+      items.push(item);
+    }
     $("pdf-problems").replaceChildren(...items);
     $("pdf-problems").hidden = !items.length;
   }

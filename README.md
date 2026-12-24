@@ -14,10 +14,10 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere che:
 
-- non ci sono pacchetti da scaricare: si avvia dal codice;
-- è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
-- il repository condiviso va clonato o collegato con Git, perché l'app non lo fa ancora;
-- la sincronizzazione è stata provata con repository locali, non ancora con GitHub o servizi simili.
+- i pacchetti, quando ci sono, stanno nelle [release](https://github.com/backsofangels/postilla/releases), non sono firmati e usano Git e LaTeX del computer;
+- è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS; TeX Live non è ancora stato verificato;
+- un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
+- l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
 
 ## Funzionalità
 
@@ -31,10 +31,15 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 ### PDF
 
 - Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
+- File principale e motore (pdfLaTeX, XeLaTeX, LuaLaTeX) si scelgono dal pulsante "Opzioni". La scelta è scritta nel testo con i commenti `% !TEX root = ...` e `% !TEX program = ...`, quindi arriva anche ai collaboratori con la sincronizzazione. Dal pannello non si può togliere `% !TEX root` da un capitolo: la riga si elimina a mano nel file.
+- A ogni apertura di un progetto Postilla chiede se ti fidi, prima di creare il PDF, con qualsiasi motore. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (LuaLaTeX, `biber` con `biblatex`, anche con Tectonic), anche con modifiche ricevute a progetto aperto.
+- I programmi esterni avviati da LaTeX sono limitati alla conversione delle figure EPS, e con XeLaTeX non ne parte nessuno. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
+- Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Funziona solo nella direzione dal testo al PDF, e dal preambolo il riquadro può evidenziare uno spazio vuoto.
 
 ### Versioni e collaborazione
 
+- Apertura di un progetto condiviso dal suo indirizzo, senza passare dal terminale.
 - Versioni con un nome, confrontabili parola per parola. Tornare a una versione precedente ne crea una nuova.
 - Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
 - Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
@@ -66,11 +71,9 @@ Il primo avvio compila la parte in Rust e può richiedere qualche minuto.
 
 ### Aprire un progetto condiviso
 
-```sh
-git clone <indirizzo-del-repository>
-```
+Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un collega, oppure quello della pagina del progetto nel browser, e si preme "Scarica e apri". Se il progetto è già sul computer, basta "Apri una cartella".
 
-Poi si apre la cartella da Postilla. "Sincronizza" usa gli accessi già configurati in Git su quel computer.
+Postilla usa gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
 
 ## Come tratta il repository
 
@@ -88,13 +91,16 @@ L'interfaccia è in TypeScript, con [CodeMirror 6](https://codemirror.net/) per 
 ```text
 src/                    interfaccia
   i18n/                 testi in italiano e in inglese
+  magic.ts              commenti % !TEX root e % !TEX program
+  setup.ts              pannello Opzioni: file principale e motore
 src-tauri/src/
   project.rs, files.rs  lettura, salvataggio e gestione dei file
   search.rs             ricerca nel progetto
   symbols.rs            etichette e citazioni per i suggerimenti
   compile.rs            compilazione LaTeX
+  synctex.rs            dati SyncTeX: dalla riga del testo al punto del PDF
   versions.rs           versioni e confronti
-  versions/             sincronizzazione e conflitti
+  versions/             apertura di un progetto condiviso, sincronizzazione e conflitti
   comments.rs           commenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
 design/                 bozzetti
@@ -112,12 +118,26 @@ design/                 bozzetti
 
 L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 
+### Pubblicare una versione
+
+1. Si aggiorna il numero in `package.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json`.
+2. Dopo il merge in `main` si invia un tag con lo stesso numero:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e prepara una bozza nelle [release](https://github.com/backsofangels/postilla/releases), da pubblicare a mano, con il nome `postilla-v0.1.0-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
+
+I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+
 ## Prossimi passi
 
 - Modifiche degli altri mostrate a margine
 - Varianti di un articolo
 - Accesso a GitHub e inviti dall'app
-- Passaggio dal testo al punto corrispondente del PDF, con SyncTeX
+- Condivisione di un progetto che è solo sul proprio computer
 
 Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).
 

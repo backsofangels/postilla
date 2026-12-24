@@ -1,0 +1,94 @@
+# Pushing a tag such as v0.1.0 builds the app for every system and prepares a draft GitHub release,
+# which a person publishes. Started by hand, it only builds: to try it before the tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            options: --bundles nsis
+          # One file for both Intel and Apple Silicon.
+          - os: macos-latest
+            options: --bundles dmg --target universal-apple-darwin
+          # Not the latest: the app does not start on systems older than the one that builds it.
+          - os: ubuntu-24.04
+            options: --bundles deb,appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check that the tag is the version of the app
+        if: github.ref_type == 'tag'
+        run: |
+          version="v$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, the app is $version"
+            exit 1
+          fi
+      - name: Install the system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf
+      - name: Add the Intel target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: npm ci
+      - run: npm test
+      # The app embeds the interface, so it has to exist before the Rust tests.
+      - run: npm run build
+      - run: cargo test --locked
+        working-directory: src-tauri
+      - run: npm run tauri build -- ${{ matrix.options }}
+      - name: Name the packages after the version and the commit
+        run: |
+          name="postilla-$GITHUB_REF_NAME-$(git rev-parse --short=7 HEAD)"
+          mkdir packages
+          for file in src-tauri/target/{,*/}release/bundle/*/*.{exe,dmg,deb,AppImage}; do
+            if [ -f "$file" ]; then cp "$file" "packages/$name.${file##*.}"; fi
+          done
+          ls -l packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: packages/
+          if-no-files-found: error
+
+  # Only when every system is ready, so a release is never incomplete.
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Prepare the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l packages
+          title=$(basename packages/*.exe .exe)
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "$title" --generate-notes
