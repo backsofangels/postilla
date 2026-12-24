@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { explain, t } from "./i18n";
+import { explain, language, t } from "./i18n";
 import type { Engine } from "./magic";
 import { PdfView } from "./pdf";
 import { findProblems, type Problem } from "./problems";
@@ -43,10 +43,10 @@ export class Preview {
   #noteFrame = 0;
   /** Said by the next run, which otherwise empties the note. */
   #nextNote = "";
-  /** Compiling can run code of the project: trusted until another project is opened. */
-  #trusted = false;
   /** The document that waits for that permission. */
   #waiting = "";
+  /** While the dialog that asks for it is open. */
+  #asking = false;
 
   constructor(
     private openAt: (path: string, line: number) => void,
@@ -162,7 +162,6 @@ export class Preview {
     if (this.#running) invoke("stop_compile");
     this.#main = "";
     this.#waiting = "";
-    this.#trusted = false;
     this.forget();
     this.#show("none");
     this.#pdf.clear();
@@ -186,7 +185,6 @@ export class Preview {
       const outcome = await invoke<Outcome>("compile", {
         path: this.#path,
         shown: this.#main,
-        trusted: this.#trusted,
       });
       if (project === this.#project) await this.#showOutcome(outcome, project);
     } catch (error) {
@@ -208,23 +206,36 @@ export class Preview {
     if ($("pdf-status").textContent !== status) this.#say(status);
     if (this.#waiting === main) return;
     this.#waiting = main;
-    const item = this.#item(t("pdf.trustWarning"));
+    // Compiling can run code of the project: the warning is in the dialog that the button opens.
+    const item = document.createElement("li");
     item.className = "notice";
-    item.append(
-      this.#button(t("pdf.allowTrust"), () => {
-        this.#trusted = true;
-        const main = this.#waiting;
-        $("pdf-compile").focus();
-        // The question is answered: it goes away now, not at the end of the run.
-        this.#waiting = "";
-        $("pdf-problems").hidden = true;
-        $("pdf-compile").click();
-        // That saves the open file first, and does nothing without one.
-        if ($("editor").hidden) this.compile(main);
-      }),
-    );
+    item.append(this.#button(t("pdf.askTrust"), () => this.#askTrust()));
     $("pdf-problems").replaceChildren(item);
     $("pdf-problems").hidden = false;
+  }
+
+  /** Rust asks and remembers the answer, until a project is opened again. */
+  async #askTrust() {
+    if (this.#asking) return;
+    this.#asking = true;
+    const project = this.#project;
+    // Read now: a run that fails while the dialog is open forgets it.
+    const main = this.#waiting;
+    try {
+      const trusted = await invoke<boolean>("trust_project", { language });
+      if (!trusted || project !== this.#project) return;
+      $("pdf-compile").focus();
+      // The question is answered: it goes away now, not at the end of the run.
+      this.#waiting = "";
+      $("pdf-problems").hidden = true;
+      $("pdf-compile").click();
+      // That saves the open file first, and does nothing without one.
+      if ($("editor").hidden) this.compile(main);
+    } catch (error) {
+      if (project === this.#project) this.#say(explain(error));
+    } finally {
+      this.#asking = false;
+    }
   }
 
   #button(text: string, onclick: () => void) {

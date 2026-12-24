@@ -255,7 +255,10 @@
   "pdf.needsPermission": "Your permission is needed to create the PDF.",
   "pdf.trustWarning": "Creating the PDF can run code contained in the project, which can read and change your files. Continue only if you trust the people working on it. This lasts while the project is open.",
   "pdf.allowTrust": "I trust it, create the PDF",
+  "pdf.askTrust": "Give permission",
   "tex.useXelatex": "Use XeLaTeX",
   "tex.luaWithTectonic": "The main file asks for LuaLaTeX, but only Tectonic is available here, and it uses XeTeX: the PDF may differ or fail. For LuaLaTeX, install TeX Live or MiKTeX.",
-  "error.setup_read_only": "The choice was not saved: the file it goes in is read-only. Nothing changed. Make it writable, then try again."
+  "error.setup_read_only": "The choice was not saved: the file it goes in is read-only. Nothing changed. Make it writable, then try again.",
+  "error.unsafe_settings": "This folder contains Git settings that Postilla does not accept for safety, so history, new comments and syncing are not available. You can still write and create the PDF. If the project is on a server, press \"Open another project\" and paste its address. Otherwise ask whoever helps you with the computer.",
+  "error.only_servers": "This project is shared through a folder or a connection that Postilla does not use for safety. Ask whoever manages it to put it on a server such as GitHub or GitLab."
 }

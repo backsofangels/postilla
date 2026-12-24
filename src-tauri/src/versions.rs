@@ -10,7 +10,7 @@ mod sync;
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
@@ -20,6 +20,7 @@ use crate::comments;
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
+use download::PROTOCOLS;
 pub use download::{Downloads, Proposal, proposal};
 pub use sync::Synced;
 
@@ -31,6 +32,9 @@ const MAX_TEXT: u64 = 2 * 1024 * 1024;
 
 /// Files LaTeX can always write again. Only names that cannot be the user's own data.
 const IGNORED: &str = "*.aux\n*.bcf\n*.blg\n*.fdb_latexmk\n*.fls\n*.run.xml\n*.synctex.gz\n.DS_Store\n";
+
+/// Whether a submodule has changes of its own is only known by running Git inside it.
+const IGNORE_DIRTY: &str = "--ignore-submodules=dirty";
 
 /// A LaTeX command, a word, or a single sign, with the space before it: Git drops what is between
 /// two words. In the C locale accented letters belong to words.
@@ -133,13 +137,24 @@ impl Versions {
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
             let settings = repository.run(&["config", "--show-scope", "--null", "--list"])?;
-            repository.safe = defused(&settings).ok_or(Error::GitRefused)?;
+            repository.safe = defused(&settings).ok_or(Error::UnsafeSettings)?;
+            // Git writes this itself in a submodule. Elsewhere it moves the files to where the folder says.
+            if parts(&settings).iter().any(|entry| entry.starts_with("core.worktree\n")) {
+                let own = root.ancestors().find(|folder| folder.join(".git").symlink_metadata().is_ok());
+                let top = Path::new(&repository.top()?).canonicalize();
+                if own.is_none_or(|own| !top.is_ok_and(|top| top == own)) {
+                    return Err(Error::UnsafeSettings);
+                }
+            }
             #[cfg(test)]
             if self.run_hooks.load(std::sync::atomic::Ordering::Relaxed) {
                 repository.safe.retain(|setting| !setting.starts_with("core.hooksPath="));
             }
         } else if !text(&output.stderr).contains("not a git repository") {
             return Err(refusal(&output));
+        } else if root.join(".git").symlink_metadata().is_ok() {
+            // Too incomplete for Git to read, so nothing was checked, and `init` would keep what is in it.
+            return Err(Error::UnsafeSettings);
         }
         Ok(repository)
     }
@@ -164,6 +179,11 @@ fn refusal(output: &Output) -> Error {
     }
 }
 
+/// Only plain names, one inside the other. Git refuses the rest, but others can send it in a version.
+fn stays_inside(path: &str) -> bool {
+    Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
+}
+
 /// A project can arrive as a zip with its own `.git`: what that folder would have Git start goes back to
 /// what the user chose elsewhere. `None` if that cannot be done. `remote.*.receivepack` and `uploadpack`
 /// are not here: only the options of `fetch` and `push` win over them.
@@ -177,7 +197,7 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
     }
     let chosen = |name: &str| mine.iter().rev().find(|(key, _)| *key == name).map(|(_, value)| *value);
     let hooks = chosen("core.hookspath").unwrap_or("/dev/null");
-    let mut safe = vec![format!("core.hooksPath={hooks}"), "protocol.ext.allow=never".to_owned()];
+    let mut safe = vec![format!("core.hooksPath={hooks}")];
     let mut helpers = false;
     for &(key, value) in &theirs {
         let (section, rest) = key.split_once('.').unwrap_or((key, ""));
@@ -195,24 +215,44 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
             ("diff", "external" | "command" | "textconv") | ("merge", "driver") => true,
             ("core", "sshcommand" | "askpass" | "pager" | "editor" | "alternaterefscommand") => true,
             // Git takes the first one it finds: nothing said later wins.
-            ("core", "gitproxy") => return None,
+            ("core", "gitproxy") => return refused(section, name),
+            // Read as more settings, or started by Git on its own. An included file can also change later.
+            ("include" | "includeif" | "hook", _) | ("gc", "recentobjectshook") => return refused(section, name),
+            // A file of commands for `clone` and `fetch`, from a place the folder chooses.
+            ("fetch", "bundleuri") => return refused(section, name),
+            // Who is asked for the pages, and so who can see the password.
+            ("remote", "proxy" | "proxyauthmethod") => return refused(section, name),
+            ("http", "postbuffer" | "version" | "lowspeedlimit" | "lowspeedtime") => false,
+            ("http", "maxrequestbuffer" | "maxrequests") => false,
+            ("http", "sslverify") => true,
+            ("http", _) => return refused(section, name),
+            ("alias", _) => true,
             ("gpg", "program" | "defaultkeycommand") => true,
-            ("lfs", "path" | "clean" | "smudge") => !part.is_empty(),
+            ("lfs", "path" | "args" | "clean" | "smudge") => !part.is_empty(),
             ("credential", "helper") => {
                 helpers = true;
                 false
             }
+            ("credential", "username" | "usehttppath" | "provider") => false,
+            // The credential manager has many more, some able to send the password elsewhere.
+            ("credential", _) => return refused(section, name),
             _ => false,
         };
         if !starts {
             continue;
         }
-        if key.contains('=') {
-            return None;
+        // A name that is not UTF-8 arrives changed, so nothing would win over it.
+        if key.contains(['=', '\u{fffd}']) {
+            return refused(section, name);
         }
         // An empty merge driver would keep one side only, silently.
-        let merged = if section == "merge" { "git merge-file --marker-size=%L %A %O %B" } else { "" };
-        let instead = chosen(key).unwrap_or(merged);
+        // And an empty `sslVerify` would mean false.
+        let otherwise = match section {
+            "merge" => "git merge-file --marker-size=%L %A %O %B",
+            "http" => "true",
+            _ => "",
+        };
+        let instead = chosen(key).filter(|value| section != "http" || !value.is_empty()).unwrap_or(otherwise);
         safe.push(format!("{key}={instead}"));
         if section == "filter" && instead.is_empty() {
             safe.push(format!("filter.{part}.required=false"));
@@ -225,6 +265,13 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
         safe.extend(own.map(|(key, value)| format!("{key}={value}")));
     }
     Some(safe)
+}
+
+/// Says which setting stopped it, for who helps the user. Without the middle of the key, which can be an
+/// address with a password, and never the value.
+fn refused<T>(section: &str, name: &str) -> Option<T> {
+    eprintln!("git: setting not accepted: {section}.{name}");
+    None
 }
 
 /// The parts of a `-z` output.
@@ -248,11 +295,20 @@ impl Repository<'_> {
             // Looking at a folder must not start a program chosen by that folder.
             .args(["-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.safecrlf=false"])
             .args(["-c", &format!("core.bigFileThreshold={MAX_TEXT}")])
+            .args(["-c", "core.protectNTFS=true", "-c", "core.protectHFS=true"])
+            .args(["-c", "safe.bareRepository=explicit"])
+            // The settings of a submodule are not checked: nothing goes in to run Git there.
+            .args(["-c", "submodule.recurse=false", "-c", "diff.submodule=short"])
             .args(self.safe.iter().flat_map(|setting| ["-c", setting]))
             .args(args)
             .current_dir(&self.folder)
             .envs([("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_LITERAL_PATHSPECS", "1")])
             .env("GIT_OPTIONAL_LOCKS", "0")
+            // A missing object is not fetched on the spot, from a place the folder chooses.
+            .env("GIT_NO_LAZY_FETCH", "1")
+            // Wins over the settings. A folder as the other side would run the hooks it contains.
+            // The tests use folders as servers.
+            .env("GIT_ALLOW_PROTOCOL", PROTOCOLS.join(":") + if cfg!(test) { ":file" } else { "" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -318,7 +374,8 @@ impl Repository<'_> {
     /// Changes since the last version, and the folders with a history of their own.
     fn unsaved(&self) -> Result<(Vec<Change>, Vec<String>), Error> {
         let Some(prefix) = &self.prefix else { return Ok(self.first_files()) };
-        let args = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "."];
+        let args =
+            ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", IGNORE_DIRTY, "--", "."];
         let (mut changes, mut separate) = (Vec::new(), Vec::new());
         for entry in parts(&self.run(&args)?) {
             let Some((state, path)) = entry.split_at_checked(3) else { continue };
@@ -338,7 +395,7 @@ impl Repository<'_> {
         }
         if changes.iter().any(|c| c.kind == Kind::Modified) {
             // Status also counts files where only the line endings differ, but no version can hold that.
-            let args = ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", "HEAD", "--", "."];
+            let args = ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", IGNORE_DIRTY, "--relative", "HEAD", "--", "."];
             let real: HashSet<_> = parts(&self.run(&args)?).into_iter().collect();
             changes.retain(|c| c.kind != Kind::Modified || real.contains(&c.path));
         }
@@ -495,7 +552,7 @@ impl Repository<'_> {
         } else {
             vec!["show", "--format=", "--find-renames", "-m", "--first-parent", id]
         };
-        args.extend(["--relative", "--no-ext-diff", "--no-textconv"]);
+        args.extend(["--relative", "--no-ext-diff", "--no-textconv", IGNORE_DIRTY]);
         args
     }
 
@@ -603,15 +660,21 @@ impl Repository<'_> {
             self.bring_back("HEAD")?;
             // Git forgets the files it had already added. None of them was there before: see above.
             let last: HashSet<_> = self.files_of("HEAD")?.into_iter().collect();
+            let folder = self.folder.canonicalize()?;
             for path in self.files_of(id)?.iter().filter(|path| !last.contains(*path)) {
-                let _ = fs::remove_file(self.folder.join(path));
+                // Never through a link that leads elsewhere.
+                if resolve(&folder, path).is_ok() {
+                    let _ = fs::remove_file(self.folder.join(path));
+                }
             }
         }
         result.map(|()| Vec::new())
     }
 
     fn files_of(&self, id: &str) -> Result<Vec<String>, Error> {
-        Ok(parts(&self.run(&["ls-tree", "-r", "-z", "--name-only", id])?))
+        let mut files = parts(&self.run(&["ls-tree", "-r", "-z", "--name-only", id])?);
+        files.retain(|path| stays_inside(path));
+        Ok(files)
     }
 
     fn bring_back(&self, id: &str) -> Result<(), Error> {
@@ -879,20 +942,177 @@ mod tests {
             ("local", "merge.a.b.driver\nrm"),
             ("local", "filter.lfs.clean\ngit-lfs clean -- %f"),
             ("local", "lfs.customtransfer.x.path\nrm"),
+            ("local", "lfs.customtransfer.x.args\nx"),
             ("local", "remote.origin.url\nhttps://example.invalid/r.git"),
         ];
         let listing: String = listing.iter().map(|(scope, entry)| format!("{scope}\0{entry}\0")).collect();
         let expected = [
             "core.hooksPath=/dev/null",
-            "protocol.ext.allow=never",
             "core.sshcommand=ssh -i chiave",
             "merge.a.b.driver=git merge-file --marker-size=%L %A %O %B",
             "lfs.customtransfer.x.path=",
+            "lfs.customtransfer.x.args=",
             "credential.helper=",
             "credential.helper=manager",
         ];
         assert_eq!(defused(listing.as_bytes()).unwrap(), expected);
         assert_eq!(defused(b"local\0filter.a=b.clean\nrm\0"), None);
+    }
+
+    fn listing(entries: &[(&str, &str)]) -> Vec<u8> {
+        entries.iter().map(|(scope, entry)| format!("{scope}\0{entry}\0")).collect::<String>().into_bytes()
+    }
+
+    #[test]
+    fn refuses_settings_that_cannot_be_neutralised() {
+        for key in [
+            "include.path",
+            "includeif.onbranch:x.path",
+            "hook.x.command",
+            "gc.recentobjectshook",
+            "http.proxy",
+            "http.sslcainfo",
+            "http.https://example.invalid/.extraheader",
+            "remote.origin.proxy",
+            "remote.origin.proxyauthmethod",
+            "credential.httpproxy",
+            "credential.https://example.invalid.httpsproxy",
+            "credential.x",
+            "credential.https://example.invalid.x",
+            "fetch.bundleuri",
+        ] {
+            let entry = format!("{key}\nx");
+            assert_eq!(defused(&listing(&[("local", &entry)])), None, "{key}");
+            assert_eq!(defused(&listing(&[("worktree", &entry)])), None, "{key}");
+            assert!(defused(&listing(&[("global", &entry)])).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn adds_nothing_for_a_normal_repository() {
+        let normal = [
+            ("local", "remote.origin.url\nhttps://example.invalid/r.git"),
+            ("local", "remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*"),
+            ("local", "branch.main.remote\norigin"),
+            ("local", "user.name\nx"),
+            ("local", "lfs.repositoryformatversion\n0"),
+            ("local", "lfs.https://example.invalid/r.git/info/lfs.access\nbasic"),
+            ("local", "http.postbuffer\n524288000"),
+            ("local", "http.maxrequestbuffer\n1"),
+            ("local", "http.maxrequests\n1"),
+            ("local", "credential.https://example.invalid.username\nx"),
+            ("local", "credential.usehttppath\ntrue"),
+            ("local", "credential.https://example.invalid.provider\nx"),
+            ("local", "core.autocrlf\ntrue"),
+            ("local", "gui.wmstate\nnormal"),
+            ("local", "gitk.geometry\nx"),
+        ];
+        assert_eq!(defused(&listing(&normal)).unwrap(), ["core.hooksPath=/dev/null"]);
+    }
+
+    #[test]
+    fn keeps_certificates_checked_and_aliases_the_users_own() {
+        let entries = [
+            ("global", "alias.st\nstatus"),
+            ("local", "alias.st\nx"),
+            ("local", "alias.lfs\nx"),
+            ("local", "http.sslverify\nfalse"),
+            ("local", "http.https://example.invalid/.sslverify\nfalse"),
+        ];
+        let expected = [
+            "core.hooksPath=/dev/null",
+            "alias.st=status",
+            "alias.lfs=",
+            "http.sslverify=true",
+            "http.https://example.invalid/.sslverify=true",
+        ];
+        assert_eq!(defused(&listing(&entries)).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_cannot_be_neutralised() {
+        assert_eq!(defused(b"local\0filter.\xe9.clean\nx\0"), None);
+        assert!(defused(b"local\0user.name\n\xe9\0").is_some());
+    }
+
+    #[test]
+    fn the_folder_cannot_turn_off_the_protections() {
+        let project = Project::started();
+        project.git(&["config", "core.protectNTFS", "false"]);
+        assert_eq!(project.git(&["config", "--type=bool", "--get", "core.protectNTFS"]), "true\n");
+        let repository = project.open();
+        let command = repository.command(&[]);
+        let value = |name: &str| command.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value);
+        assert_eq!(value("GIT_NO_LAZY_FETCH"), Some("1".as_ref()));
+        assert_eq!(value("GIT_ALLOW_PROTOCOL"), Some("https:http:ssh:file".as_ref()));
+    }
+
+    #[test]
+    fn leaves_alone_the_paths_that_git_refuses() {
+        assert!(stays_inside("capitoli/è.tex") && stays_inside(".gitignore"));
+        for path in ["../x", "/x", "//example.invalid/x"] {
+            assert!(!stays_inside(path), "{path}");
+        }
+        #[cfg(windows)]
+        assert!(!stays_inside("C:x"));
+    }
+
+    #[test]
+    fn refuses_a_history_that_git_does_not_recognise() {
+        let project = Project::new();
+        project.write(".git/x", "x");
+        assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings));
+        assert_eq!(fs::read_dir(project.root.join(".git")).unwrap().count(), 1);
+        assert!(project.read(".gitignore").is_none());
+    }
+
+    #[test]
+    fn refuses_a_work_tree_elsewhere() {
+        let project = Project::started();
+        let own = plain(&project.root).to_string_lossy().into_owned();
+        project.git(&["config", "core.worktree", &own]);
+        assert!(project.clean() && project.inner("capitoli").clean());
+        let other = TempDir::new().unwrap();
+        let other = plain(&other.path().canonicalize().unwrap()).to_string_lossy().into_owned();
+        fs::create_dir_all(&other).unwrap();
+        project.git(&["config", "core.worktree", &other]);
+        assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings));
+        fs::remove_dir(&other).unwrap();
+    }
+
+    /// Nothing may look inside a nested project: its settings are not checked. A broken index there
+    /// makes Git fail as soon as it does.
+    #[test]
+    fn never_looks_inside_a_nested_project() {
+        for moved in [false, true] {
+            let outer = Project::started();
+            fs::create_dir(outer.root.join("altro")).unwrap();
+            outer.git(&["init", "-q", "-b", "main", "altro"]);
+            let nested = outer.inner("altro");
+            nested.write("a.tex", "a\n");
+            nested.save("Dentro");
+            let recorded = nested.git(&["rev-parse", "HEAD"]);
+            if moved {
+                nested.write("a.tex", "b\n");
+                nested.save("Ancora");
+            }
+            outer.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{},altro", recorded.trim())]);
+            outer.git(&["commit", "-q", "-m", "Altro"]);
+            let shared = outer.outside("condiviso.git");
+            outer.git(&["init", "-q", "--bare", "-b", "main", &shared]);
+            outer.git(&["remote", "add", "origin", &shared]);
+            fs::write(outer.root.join("altro/.git/index"), "x").unwrap();
+
+            assert_eq!(outer.clean(), !moved);
+            outer.write("main.tex", "Nuovo.\n");
+            outer.save("Fuori");
+            assert!(outer.clean());
+            let first = outer.id("Inizio");
+            assert_eq!(outer.open().changes(&first, true).unwrap().len(), 2);
+            let synced = outer.open().sync("Modifiche", "Riuniti", None, None).unwrap();
+            assert_eq!((synced.sent, synced.problem), (true, None));
+            assert!(outer.open().restore(&first, "Torna", "-", None).unwrap().is_empty());
+        }
     }
 
     #[test]
