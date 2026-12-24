@@ -4,15 +4,17 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufReader, Read};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use flate2::read::GzDecoder;
 use serde::Serialize;
 
 use crate::project::{Error, relative, resolve, walk};
+use crate::synctex::{self, Place};
 use crate::tools::{Runner, plain, program, search_path};
 
 const MAX_PASSES: usize = 5;
@@ -23,6 +25,9 @@ const OUTPUT: &str = "postilla-output";
 /// Remembers what the bibliography was made from.
 const BIBLIOGRAPHY_KEY: &str = "bibliography.key";
 const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
+/// shortcut: a project can hold a `.synctex.gz` that unpacks without end, so only this much
+/// is read. Raise it if a real document ever has more SyncTeX data.
+const MAX_SYNCTEX_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 enum Engine {
@@ -43,11 +48,13 @@ fn find_engine(folders: &[PathBuf]) -> Option<Engine> {
 
 fn source(file: &Path) -> String {
     // Lossy is fine here: this text is only searched, never written back.
-    String::from_utf8_lossy(&fs::read(file).unwrap_or_default()).into_owned()
+    let text = String::from_utf8_lossy(&fs::read(file).unwrap_or_default()).into_owned();
+    // A BOM would hide what is on the first line.
+    text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text)
 }
 
 /// A name that a command line could read as an option or as a command is refused.
-fn is_main(file: &Path) -> bool {
+pub(crate) fn is_main(file: &Path) -> bool {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     file.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex"))
         && !name.starts_with('-')
@@ -66,11 +73,38 @@ fn mentions(source: &str, file: &Path) -> bool {
     })
 }
 
-/// The document to compile while the user edits `path`: that file if it is a whole document,
-/// otherwise one in the closest folder above it. With several there, the best is the one that
-/// uses the file, then the one already `shown`, then `main.tex`.
+/// The value of a `% !TEX key = value` comment, which other LaTeX editors already use.
+/// Only the keys ignore case: the value can be a path.
+fn magic<'a>(source: &'a str, keys: &[&str]) -> Option<&'a str> {
+    source.trim_start_matches('\u{feff}').lines().take(20).find_map(|line| {
+        let comment = line.trim_start().strip_prefix('%')?.trim_start();
+        let tag = comment.get(..4)?;
+        let (key, value) = comment[4..].split_once('=')?;
+        let wanted = tag.eq_ignore_ascii_case("!tex") && keys.iter().any(|k| key.trim().eq_ignore_ascii_case(k));
+        wanted.then(|| value.trim())
+    })
+}
+
+/// The document named by `% !TEX root` in the open file, relative to its folder. One step only.
+fn declared_main(root: &Path, current: &Path) -> Option<PathBuf> {
+    let value = magic(&source(current), &["root"])?.replace('\\', "/");
+    // Even looking up `\\server` or `C:x` reaches outside the project, so this comes first.
+    let relative = |c| matches!(c, Component::Normal(_) | Component::CurDir | Component::ParentDir);
+    if !Path::new(&value).components().all(relative) {
+        return None;
+    }
+    let main = current.parent()?.join(value).canonicalize().ok()?;
+    (main.starts_with(root) && is_main(&main)).then_some(main)
+}
+
+/// The document to compile while the user edits `path`: the one the file names, or that file if it
+/// is a whole document, otherwise one in the closest folder above it. With several there, the best
+/// is the one that uses the file, then the one already `shown`, then `main.tex`.
 fn find_main(root: &Path, path: &str, shown: &str) -> Result<PathBuf, Error> {
     let current = resolve(root, path)?;
+    if let Some(main) = declared_main(root, &current) {
+        return Ok(main);
+    }
     if is_main(&current) {
         return Ok(current);
     }
@@ -89,14 +123,9 @@ fn find_main(root: &Path, path: &str, shown: &str) -> Result<PathBuf, Error> {
     Err(Error::NoMain)
 }
 
-/// Reads `% !TEX program = xelatex`, the comment other LaTeX editors already use.
+/// The program the main file asks for, from a closed list: it becomes a command.
 fn requested_program(source: &str) -> &'static str {
-    let comment = source.lines().take(20).find_map(|line| {
-        let line = line.trim_start().strip_prefix('%')?.trim_start().to_lowercase();
-        let (key, value) = line.strip_prefix("!tex")?.split_once('=')?;
-        matches!(key.trim(), "program" | "ts-program").then(|| value.trim().to_owned())
-    });
-    match comment.as_deref() {
+    match magic(source, &["program", "ts-program"]).map(str::to_ascii_lowercase).as_deref() {
         Some("xelatex") => "xelatex",
         Some("lualatex") => "lualatex",
         _ => "pdflatex",
@@ -186,6 +215,12 @@ pub struct Outcome {
     /// A program this article needs and the computer does not have.
     missing_tool: Option<&'static str>,
     log: String,
+    /// The program the main file asks for.
+    requested: &'static str,
+    /// The program that compiles it: the requested one, or Tectonic.
+    used: &'static str,
+    /// Nothing ran: the user has not said that the project can be trusted.
+    needs_permission: bool,
 }
 
 /// Runs one compilation at a time and can stop it.
@@ -193,7 +228,18 @@ pub struct Outcome {
 pub struct Compiler {
     turn: Mutex<()>,
     process: Runner,
-    pdf: Mutex<Option<PathBuf>>,
+    /// The last PDF written and the folder of its main file.
+    pdf: Mutex<Option<(PathBuf, PathBuf)>>,
+    /// What belongs to the PDF on screen: a later compilation changes the files, not this.
+    shown: Mutex<Shown>,
+}
+
+#[derive(Default)]
+struct Shown {
+    /// The folder of the main file, which SyncTeX names start from.
+    folder: PathBuf,
+    /// The compressed SyncTeX data, empty if there is none.
+    synctex: Vec<u8>,
 }
 
 /// Where a document is and where its build files go: never inside the user's project.
@@ -210,11 +256,45 @@ impl Compiler {
         relative(root, &find_main(root, path, shown)?)
     }
 
-    pub fn compile(&self, root: &Path, path: &str, shown: &str, cache: &Path) -> Result<Outcome, Error> {
+    pub fn compile(
+        &self,
+        root: &Path,
+        path: &str,
+        shown: &str,
+        trusted: bool,
+        cache: &Path,
+    ) -> Result<Outcome, Error> {
+        self.compile_with(&search_path(), root, path, shown, trusted, cache)
+    }
+
+    fn compile_with(
+        &self,
+        folders: &[PathBuf],
+        root: &Path,
+        path: &str,
+        shown: &str,
+        trusted: bool,
+        cache: &Path,
+    ) -> Result<Outcome, Error> {
         let _turn = self.turn.lock().unwrap();
         self.process.start();
         let main = find_main(root, path, shown)?;
-        let engine = find_engine(&search_path()).ok_or(Error::NoEngine)?;
+        let engine = find_engine(folders).ok_or(Error::NoEngine)?;
+        let requested = requested_program(&source(&main));
+        let used = if matches!(engine, Engine::Tectonic(_)) { "tectonic" } else { requested };
+        // Compiling a project runs what it says, so before the yes of the user nothing starts.
+        if !trusted {
+            return Ok(Outcome {
+                main: relative(root, &main)?,
+                ok: false,
+                pdf: false,
+                missing_tool: None,
+                log: String::new(),
+                requested,
+                used,
+                needs_permission: true,
+            });
+        }
         let folder = main.parent().ok_or(Error::Io)?;
         let text = |part: Option<&std::ffi::OsStr>| part.and_then(|p| p.to_str()).map(str::to_owned);
         let job = Job {
@@ -222,7 +302,8 @@ impl Compiler {
             folder: plain(folder),
             name: text(main.file_name()).ok_or(Error::Io)?,
             stem: text(main.file_stem()).ok_or(Error::Io)?,
-            out: plain(cache).join(format!("{:016x}", hash(&main))),
+            // One folder for each program: they cannot read each other's pass files.
+            out: plain(cache).join(format!("{:016x}", hash((&main, used)))),
         };
         mirror_folders(folder, &job.out)?;
 
@@ -230,7 +311,7 @@ impl Compiler {
         let pdf = job.out.join(name).with_added_extension("pdf");
         let before = modified(&pdf);
         let result = match engine {
-            Engine::Distribution(bin) => self.run_distribution(&bin, &job, requested_program(&source(&main))),
+            Engine::Distribution(bin) => self.run_distribution(&bin, &job, requested),
             Engine::Tectonic(tectonic) => self.run_tectonic(&tectonic, &job),
         };
         if let Err(Error::Stopped) = result {
@@ -238,12 +319,27 @@ impl Compiler {
         }
         let (ok, missing_tool, log) = result?;
         let written = modified(&pdf).is_some_and(|now| Some(now) != before);
-        *self.pdf.lock().unwrap() = pdf.is_file().then_some(pdf);
-        Ok(Outcome { main: relative(root, &main)?, ok, pdf: written, missing_tool, log })
+        *self.pdf.lock().unwrap() = pdf.is_file().then(|| (pdf, job.folder.clone()));
+        let main = relative(root, &main)?;
+        Ok(Outcome { main, ok, pdf: written, missing_tool, log, requested, used, needs_permission: false })
     }
 
     pub fn read_pdf(&self) -> Result<Vec<u8>, Error> {
-        Ok(fs::read(self.pdf.lock().unwrap().as_ref().ok_or(Error::Missing)?)?)
+        let (pdf, folder) = self.pdf.lock().unwrap().clone().ok_or(Error::Missing)?;
+        let bytes = fs::read(&pdf)?;
+        // Without SyncTeX data the PDF is shown all the same.
+        let synctex = fs::read(pdf.with_extension("synctex.gz")).unwrap_or_default();
+        *self.shown.lock().unwrap() = Shown { folder, synctex };
+        Ok(bytes)
+    }
+
+    /// Where line `line` of `path` is in the PDF that `read_pdf` gave last.
+    pub fn find_in_pdf(&self, root: &Path, path: &str, line: usize) -> Result<Option<Place>, Error> {
+        let file = resolve(root, path)?;
+        let shown = self.shown.lock().unwrap();
+        let data = BufReader::new(GzDecoder::new(shown.synctex.as_slice()).take(MAX_SYNCTEX_BYTES));
+        let is_file = |name: &str| shown.folder.join(name).canonicalize().is_ok_and(|found| found == file);
+        Ok(synctex::find(data, is_file, line))
     }
 
     pub fn stop(&self) {
@@ -275,7 +371,22 @@ impl Compiler {
             if miktex {
                 command.arg("--enable-installer");
             }
-            command.args(["-interaction=nonstopmode", "-file-line-error"]);
+            // Always said, so no setting of the computer lets a document start any program.
+            // XeTeX needs none: its driver converts the EPS figures.
+            command.arg(match (latex == "xelatex", miktex) {
+                (true, true) => "--disable-write18",
+                (true, false) => "-no-shell-escape",
+                (false, true) => "--restrict-write18",
+                (false, false) => "-shell-restricted",
+            });
+            // EPS figures need only this one. The first name is read by TeX Live, the second by MiKTeX.
+            command.env("shell_escape_commands", "repstopdf");
+            command.env("MIKTEX_CORE_ALLOWEDSHELLCOMMANDS", "miktex-epstopdf");
+            command.args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]);
+            // XeTeX would start the PDF driver by itself, see `run_driver`.
+            if latex == "xelatex" {
+                command.arg("-no-pdf");
+            }
             command.arg(format!("-jobname={OUTPUT}"));
             command.arg(joined("-output-directory=", &job.out)).arg(&job.name).current_dir(&job.folder);
             ok = match self.run(&mut command) {
@@ -283,6 +394,24 @@ impl Compiler {
                 result => result?.status.success(),
             };
             let written = |extension| modified(&file(extension)).is_some_and(|time| time >= started);
+            if latex == "xelatex" && written("xdv") {
+                let quote = if miktex && cfg!(windows) { '"' } else { '\'' };
+                let found = [bin.to_owned()].into_iter().chain(search_path());
+                let name = if !miktex { "rungs" } else if cfg!(windows) { "mgs" } else { "gs" };
+                let found = found.map(|folder| program(&folder, name)).find(|p| p.is_file());
+                let ghostscript = found.unwrap_or_else(|| program(bin, name));
+                // Between single quotes, a name with one of them would end up read as a command.
+                let template = driver_template(&ghostscript, quote)
+                    .filter(|_| quote == '"' || !quoted_postscript(job.root, false));
+                let Some(template) = template else {
+                    let why = "! Postilla: rename the PostScript figures and folders that have a ' in their name.";
+                    return Ok((false, None, why.to_owned()));
+                };
+                match self.run_driver(bin, job, miktex, &template) {
+                    Err(Error::Missing) => return Ok((false, Some("xdvipdfmx"), String::new())),
+                    result => ok &= result?,
+                }
+            }
             if !ok {
                 // An error inside a pass file is not in the user's text: start again without them.
                 let log = read_log(&file("log"));
@@ -321,6 +450,18 @@ impl Compiler {
         Ok((ok, missing_tool, read_log(&file("log")) + "\n" + &read_log(&file("blg"))))
     }
 
+    /// Turns what XeTeX wrote into the PDF, with the converter chosen by Postilla and by its full path.
+    fn run_driver(&self, bin: &Path, job: &Job, miktex: bool, template: &str) -> Result<bool, Error> {
+        let mut command = Command::new(program(bin, "xdvipdfmx"));
+        if miktex {
+            command.arg("--miktex-enable-installer");
+        }
+        command.args(["-q", "-E", "-D", template]);
+        command.arg("-o").arg(job.out.join(OUTPUT).with_added_extension("pdf"));
+        command.arg(job.out.join(OUTPUT).with_added_extension("xdv")).current_dir(&job.folder);
+        Ok(self.run(&mut command)?.status.success())
+    }
+
     /// Runs in the build folder, but also looks for files in the project. A failure shows in its log.
     fn run_tool(
         &self,
@@ -345,7 +486,7 @@ impl Compiler {
         job: &Job,
     ) -> Result<(bool, Option<&'static str>, String), Error> {
         let mut command = Command::new(tectonic);
-        command.args(["-X", "compile", "--keep-logs", "--untrusted", "--outdir"]);
+        command.args(["-X", "compile", "--keep-logs", "--synctex", "--untrusted", "--outdir"]);
         command.arg(&job.out).arg(&job.name).current_dir(&job.folder);
         let output = self.run(&mut command)?;
         let messages = String::from_utf8_lossy(&output.stderr);
@@ -356,6 +497,36 @@ impl Compiler {
         let log = errors + &read_log(&job.out.join(format!("{}.log", job.stem)));
         Ok((output.status.success(), missing.then_some("biber"), log))
     }
+}
+
+/// How the driver turns a PostScript figure into PDF: it puts the files in place of `%o` and `%i`.
+/// `None` if the path of Ghostscript cannot be written between these quotes.
+fn driver_template(ghostscript: &Path, quote: char) -> Option<String> {
+    let path = ghostscript.to_str().filter(|path| !path.contains(quote))?.replace('%', "%%");
+    Some(format!(
+        "{quote}{path}{quote} -q -dSAFER -dNOPAUSE -dBATCH -dEPSCrop -sPAPERSIZE=a0 -sDEVICE=pdfwrite \
+         -dCompatibilityLevel=%v -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode \
+         -dAutoFilterColorImages=false -dColorImageFilter=/FlateEncode -dAutoRotatePages=/None \
+         -sOutputFile={quote}%o{quote} {quote}%i{quote} -c quit"
+    ))
+}
+
+/// Whether a PostScript file below `folder` has a `'` in its path. Links that could hide one count.
+fn quoted_postscript(folder: &Path, quoted: bool) -> bool {
+    fs::read_dir(folder).into_iter().flatten().flatten().any(|item| {
+        let quoted = quoted || item.file_name().to_string_lossy().contains('\'');
+        let Ok(kind) = item.file_type() else { return false };
+        if kind.is_dir() {
+            return quoted_postscript(&item.path(), quoted);
+        }
+        if kind.is_symlink() && item.path().is_dir() {
+            return true;
+        }
+        let mut start = [0; 4];
+        let read = quoted && File::open(item.path()).and_then(|mut file| file.read_exact(&mut start)).is_ok();
+        // Text, or the Windows form with a preview.
+        read && (start.starts_with(b"%!") || start == [0xc5, 0xd0, 0xd3, 0xc6])
+    })
 }
 
 fn joined(prefix: &str, path: &Path) -> OsString {
@@ -435,9 +606,145 @@ mod tests {
     #[test]
     fn reads_the_requested_program() {
         assert_eq!(requested_program("% !TEX program = XeLaTeX\n"), "xelatex");
-        assert_eq!(requested_program("%!TEX TS-program = lualatex\n"), "lualatex");
-        assert_eq!(requested_program("% !TEX program = ../evil\n"), "pdflatex");
+        assert_eq!(requested_program("%!tex TS-Program=LuaLaTeX\r\n"), "lualatex");
+        assert_eq!(requested_program("\u{feff}% !TEX program = xelatex\n"), "xelatex");
+        for value in ["xelatex -shell-escape", "../evil", "/usr/bin/xelatex", r"C:\tex\xelatex.exe"] {
+            assert_eq!(requested_program(&format!("% !TEX program = {value}\n")), "pdflatex", "{value}");
+        }
         assert_eq!(requested_program(DOCUMENT), "pdflatex");
+        let line_20 = format!("{}% !TEX program = xelatex\n", "\n".repeat(19));
+        assert_eq!(requested_program(&line_20), "xelatex");
+        assert_eq!(requested_program(&format!("\n{line_20}")), "pdflatex");
+        // Accents where the tag should be, and a path that keeps its case.
+        assert_eq!(magic("% èèè = x\n%!TeX ROOT = ../Tesi È.tex \n", &["root"]), Some("../Tesi È.tex"));
+    }
+
+    #[test]
+    fn follows_the_root_comment() {
+        let root_is = |value: &str| format!("% !TEX root = {value}\n");
+        let subfile = "% !TEX root = ../Tesi perché no.tex\n\\documentclass[../main]{subfiles}\n";
+        let (temp, root) = project(&[
+            ("main.tex", DOCUMENT),
+            ("Tesi perché no.tex", DOCUMENT),
+            ("note.tex", "Note"),
+            ("capitoli/uno.tex", &root_is("../Tesi perché no.tex")),
+            ("capitoli/due.tex", "\u{feff}%!TeX ROOT = ..\\Tesi perché no.tex\n"),
+            ("parti/sub.tex", subfile),
+            ("capitoli/manca.tex", &root_is("../manca.tex")),
+            ("capitoli/fuori.tex", &root_is("../../fuori.tex")),
+            ("capitoli/server.tex", &root_is(r"\\server\x\main.tex")),
+            ("capitoli/disco.tex", &root_is("C:x")),
+            ("capitoli/assoluto.tex", &root_is("/main.tex")),
+            ("capitoli/nota.tex", &root_is("../note.tex")),
+            ("solo.tex", &format!("{}{DOCUMENT}", root_is("solo.tex"))),
+        ]);
+        fs::write(temp.path().join("fuori.tex"), DOCUMENT).unwrap();
+        let main = |path: &str| Compiler::main_file(&root, path, "").unwrap();
+        assert_eq!(main("parti/sub.tex"), "Tesi perché no.tex");
+        for name in ["uno", "due"] {
+            assert_eq!(main(&format!("capitoli/{name}.tex")), "Tesi perché no.tex", "{name}");
+        }
+        for name in ["manca", "fuori", "server", "disco", "assoluto", "nota"] {
+            assert_eq!(main(&format!("capitoli/{name}.tex")), "main.tex", "{name}");
+        }
+        assert_eq!(main("solo.tex"), "solo.tex");
+    }
+
+    #[test]
+    fn does_nothing_without_trust() {
+        // Empty programs: had one of them been started, `compile` would fail.
+        let tools = ["pdflatex", "lualatex", "xelatex", "bibtex", "biber"].map(|n| format!("bin/{n}{EXE_SUFFIX}"));
+        let tectonic = format!("tectonic/tectonic{EXE_SUFFIX}");
+        let mut programs: Vec<_> = tools.iter().map(|name| (name.as_str(), "")).collect();
+        programs.push((&tectonic, ""));
+        let (temp, installed) = project(&programs);
+        let cache = temp.path().join("cache");
+        let lua = format!("% !TEX program = lualatex\n{DOCUMENT}");
+        for (text, requested) in [(DOCUMENT, "pdflatex"), (lua.as_str(), "lualatex")] {
+            let (_temp, root) = project(&[("parti/main.tex", text), ("old.pdf", "uno")]);
+            for (folder, used) in [("bin", requested), ("tectonic", "tectonic")] {
+                let compiler = Compiler::default();
+                *compiler.pdf.lock().unwrap() = Some((root.join("old.pdf"), plain(&root)));
+                let folders = [installed.join(folder)];
+                let refused = compiler.compile_with(&folders, &root, "parti/main.tex", "", false, &cache).unwrap();
+                assert!(refused.needs_permission && !refused.ok && !refused.pdf, "{refused:?}");
+                assert!(refused.log.is_empty() && refused.missing_tool.is_none(), "{refused:?}");
+                assert_eq!((refused.main.as_str(), refused.requested, refused.used), ("parti/main.tex", requested, used));
+                assert_eq!(compiler.read_pdf().unwrap(), b"uno");
+            }
+            let mut found = Vec::new();
+            walk(&root, &mut |file| found.push(file.to_owned()));
+            assert_eq!(found.len(), 2, "{found:?}");
+            assert!(!cache.exists());
+        }
+    }
+
+    const EPS: &str = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n0 0 moveto 10 10 lineto stroke\n%%EOF\n";
+
+    #[test]
+    #[ignore = "needs TeX Live or MiKTeX"]
+    fn pdflatex_converts_eps() {
+        let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\\includegraphics{fig.eps}x\\end{document}\n";
+        let (temp, root) = project(&[("main.tex", text), ("fig.eps", EPS)]);
+        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
+        let job = job(&root, &temp.path().join("out"), "main");
+        let (ok, missing, log) = Compiler::default().run_distribution(&bin, &job, "pdflatex").unwrap();
+        assert!(ok && missing.is_none(), "{log}");
+    }
+
+    #[test]
+    fn quotes_the_converter_and_refuses_names_that_break_out() {
+        let template = driver_template(Path::new("/tex 100%/rungs"), '\'').unwrap();
+        assert!(template.starts_with("'/tex 100%%/rungs' ") && template.contains("-sOutputFile='%o' '%i' "), "{template}");
+        assert!(driver_template(Path::new("/l'uno/rungs"), '\'').is_none());
+        assert!(driver_template(Path::new("/l'uno/mgs"), '"').is_some());
+        let (_temp, root) = project(&[("dell'anno.png", "x"), ("note d'uso.tex", "%"), ("a.eps", EPS)]);
+        assert!(!quoted_postscript(&root, false));
+        fs::create_dir(root.join(".l'uno")).unwrap();
+        fs::write(root.join(".l'uno/fig"), EPS).unwrap();
+        assert!(quoted_postscript(&root, false));
+    }
+
+    fn builds_and_finds_lines(latex: &'static str) {
+        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
+        let (temp, root) = project(ARTICLE);
+        let article = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let compiler = Compiler::default();
+        let (ok, missing, log) = compiler.run_distribution(&bin, &article, latex).unwrap();
+        assert!(ok && missing.is_none() && !log.contains("undefined"), "{log}");
+
+        let files = long_article();
+        let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
+        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let (ok, _, log) = compiler.run_distribution(&bin, &job, latex).unwrap();
+        assert!(ok, "{log}");
+        check_places(&compiler, &job, "postilla-output.pdf");
+    }
+
+    #[test]
+    #[ignore = "needs TeX Live or MiKTeX with XeLaTeX"]
+    fn xelatex_finds_lines() {
+        builds_and_finds_lines("xelatex");
+    }
+
+    #[test]
+    #[ignore = "needs TeX Live or MiKTeX with LuaLaTeX"]
+    fn lualatex_finds_lines() {
+        builds_and_finds_lines("lualatex");
+    }
+
+    #[test]
+    #[ignore = "needs TeX Live or MiKTeX with XeLaTeX and LuaLaTeX"]
+    fn changes_program_on_the_same_document() {
+        let (temp, root) = project(&[("main.tex", DOCUMENT)]);
+        let cache = temp.path().join("cache");
+        let compiler = Compiler::default();
+        for latex in ["pdflatex", "xelatex", "lualatex", "pdflatex"] {
+            fs::write(root.join("main.tex"), format!("% !TEX program = {latex}\n{DOCUMENT}")).unwrap();
+            let outcome = compiler.compile(&root, "main.tex", "", true, &cache).unwrap();
+            assert!(outcome.ok && outcome.pdf && outcome.used == latex, "{}", outcome.log);
+        }
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
     }
 
     #[test]
@@ -466,7 +773,48 @@ mod tests {
         Job { root, folder: plain(root), name: format!("{stem}.tex"), stem: stem.into(), out: plain(out) }
     }
 
-    /// These two need a real LaTeX: `cargo test -- --ignored`.
+    /// The page where the compiler's last PDF has that line.
+    fn page(compiler: &Compiler, job: &Job, pdf: &str, path: &str, line: usize) -> Option<usize> {
+        *compiler.pdf.lock().unwrap() = Some((job.out.join(pdf), job.folder.clone()));
+        compiler.read_pdf().unwrap();
+        compiler.find_in_pdf(job.root, path, line).unwrap().map(|place| {
+            // One column, not the whole body of the page.
+            assert!(place.width < 300.0, "{place:?}");
+            place.page
+        })
+    }
+
+    /// Two columns, a chapter on the same page and one on a new page, and a paragraph on two pages.
+    fn check_places(compiler: &Compiler, job: &Job, pdf: &str) {
+        let find = |path, line| page(compiler, job, pdf, path, line);
+        assert_eq!(find("main.tex", 1), Some(1));
+        assert_eq!(find("main.tex", 4), Some(1));
+        assert_eq!(find("capitoli/intro.tex", 1), Some(1));
+        assert_eq!(find("capitoli/intro.tex", 3), Some(1));
+        assert_eq!(find("capitoli/mio metodo è.tex", 1), Some(1));
+        assert_eq!(find("capitoli/metodo.tex", 1), Some(2));
+        assert_eq!(find("capitoli/metodo.tex", 2), Some(2));
+        assert_eq!(find("capitoli/metodo.tex", 4), Some(4));
+        assert_eq!(find("capitoli/non-incluso.tex", 1), None);
+        assert_eq!(find("biblio.bib", 1), None);
+    }
+
+    fn long_article() -> Vec<(&'static str, String)> {
+        let main = "\\documentclass[twocolumn]{article}\n% commento\n\\begin{document}\nPrima riga.\n\n\\input{capitoli/intro}\n\\input{capitoli/mio metodo è}\n\\include{capitoli/metodo}\n\\end{document}\n";
+        let paragraph = "parole di un paragrafo abbastanza lungo\n".repeat(3);
+        // Line 2 starts on page 2 and ends on page 3.
+        let long = format!("Metodo.\n{}\n\\clearpage\nFine.\n", "testo ".repeat(1600));
+        vec![
+            ("main.tex", main.into()),
+            ("capitoli/intro.tex", paragraph),
+            ("capitoli/mio metodo è.tex", "Nome con spazi e accenti.\n".into()),
+            ("capitoli/metodo.tex", long),
+            ("capitoli/non-incluso.tex", "Niente.\n".into()),
+            ("biblio.bib", String::new()),
+        ]
+    }
+
+    /// These need a real LaTeX: `cargo test -- --ignored`.
     #[test]
     #[ignore = "needs TeX Live or MiKTeX"]
     fn distribution_builds_an_article_without_touching_the_project() {
@@ -504,6 +852,69 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs TeX Live or MiKTeX"]
+    fn distribution_finds_a_line_in_the_pdf() {
+        let files = long_article();
+        let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
+        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
+        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let compiler = Compiler::default();
+        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        assert!(ok, "{log}");
+        check_places(&compiler, &job, "postilla-output.pdf");
+        // The same through `compile`, which remembers the folder of the main file by itself.
+        let compiler = Compiler::default();
+        compiler.compile(&root, "capitoli/metodo.tex", "", true, &temp.path().join("cache")).unwrap();
+        compiler.read_pdf().unwrap();
+        let place = compiler.find_in_pdf(&root, "capitoli/metodo.tex", 1).unwrap();
+        assert_eq!(place.map(|p| p.page), Some(2));
+        let mut found = Vec::new();
+        walk(&root, &mut |file| found.push(file.to_owned()));
+        assert_eq!(found.len(), files.len(), "{found:?}");
+    }
+
+    #[test]
+    #[ignore = "needs Tectonic"]
+    fn tectonic_finds_a_line_in_the_pdf() {
+        let files = long_article();
+        let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
+        let tectonic = search_path().iter().map(|f| program(f, "tectonic")).find(|p| p.is_file()).unwrap();
+        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let compiler = Compiler::default();
+        let (ok, _, log) = compiler.run_tectonic(&tectonic, &job).unwrap();
+        assert!(ok, "{log}");
+        check_places(&compiler, &job, "main.pdf");
+        let mut found = Vec::new();
+        walk(&root, &mut |file| found.push(file.to_owned()));
+        assert_eq!(found.len(), files.len(), "{found:?}");
+    }
+
+    #[test]
+    fn keeps_the_synctex_data_of_the_pdf_on_screen() {
+        let (_temp, root) = project(&[("main.tex", DOCUMENT), ("out/a.pdf", "uno")]);
+        let compiler = Compiler::default();
+        assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1), Ok(None));
+        assert_eq!(compiler.find_in_pdf(&root, "../fuori.tex", 1), Err(Error::Missing));
+        *compiler.pdf.lock().unwrap() = Some((root.join("out/a.pdf"), plain(&root)));
+        // No SyncTeX file, then an empty one and a cut one: the PDF is shown all the same.
+        for data in [None, Some(&b""[..]), Some(&b"\x1f\x8b\x08\x00"[..])] {
+            if let Some(data) = data {
+                fs::write(root.join("out/a.synctex.gz"), data).unwrap();
+            }
+            assert_eq!(compiler.read_pdf().unwrap(), b"uno");
+            assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1), Ok(None));
+        }
+        let text = "Input:1:./main.tex\nContent:\n{1\n(1,1:0,0:1,1,0\nx1,1:0,0\n)\n}1\n";
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
+        fs::write(root.join("out/a.synctex.gz"), zip.finish().unwrap()).unwrap();
+        compiler.read_pdf().unwrap();
+        // A later compilation removes the file: the copy of the PDF on screen remains.
+        fs::remove_file(root.join("out/a.synctex.gz")).unwrap();
+        assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1).unwrap().map(|p| p.page), Some(1));
+    }
+
+    #[test]
     #[ignore = "needs Tectonic"]
     fn tectonic_builds_an_article_without_touching_the_project() {
         let (temp, root) = project(ARTICLE);
@@ -528,7 +939,7 @@ mod tests {
         let (temp, root) = project(&[("main.tex", "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}")]);
         let compiler = Compiler::default();
         std::thread::scope(|scope| {
-            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", &temp.path().join("out")));
+            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", true, &temp.path().join("out")));
             std::thread::sleep(std::time::Duration::from_secs(3));
             assert!(!run.is_finished());
             compiler.stop();

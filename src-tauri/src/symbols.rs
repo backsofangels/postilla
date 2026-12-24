@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::compile::is_main;
 use crate::project::relative;
 use crate::search::sources;
 
@@ -34,6 +35,8 @@ pub struct Symbols {
     /// Everything that LaTeX can include.
     files: Vec<String>,
     folders: Vec<String>,
+    /// The `.tex` files that are whole documents.
+    documents: Vec<String>,
 }
 
 const INCLUDED: [&str; 8] = ["tex", "bib", "png", "jpg", "jpeg", "pdf", "eps", "svg"];
@@ -61,6 +64,7 @@ pub fn collect(root: &Path) -> Symbols {
         names.dedup();
     }
     found.folders = folders(root);
+    found.documents = found.files.iter().filter(|path| is_main(&root.join(path))).cloned().collect();
     found
 }
 
@@ -158,6 +162,17 @@ mod tests {
         assert_eq!(found.commands, ["vett", "epsilon", "argmax", "R", "etichetta"]);
         assert_eq!(found.environments, ["teorema"]);
         assert_eq!(found.citations[0].key, "rossi:25");
+    }
+
+    #[test]
+    fn lists_the_whole_documents() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let files = [("main.tex", "\\documentclass{article}"), ("a/b è.tex", "\u{feff}\\documentclass{book}"), ("cap.tex", "x")];
+        fs::create_dir(temp.path().join("a")).unwrap();
+        for (path, text) in files {
+            fs::write(temp.path().join(path), text).unwrap();
+        }
+        assert_eq!(collect(temp.path()).documents, ["a/b è.tex", "main.tex"]);
     }
 
     #[test]

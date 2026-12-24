@@ -54,8 +54,11 @@
         <div class="bar">
           <span id="pdf-status" role="status"></span>
           <button id="pdf-stop" data-t="pdf.stop" hidden></button>
+          <button id="pdf-show" data-t="pdf.show" title="Ctrl+Shift+Enter" hidden></button>
           <button id="pdf-compile" data-t="pdf.compile" title="Ctrl+Enter"></button>
+          <button id="pdf-options" data-t="pdf.options" data-t-label="pdf.optionsTitle" hidden></button>
         </div>
+        <p id="pdf-note" role="status"></p>
         <ul id="pdf-problems" hidden></ul>
         <div class="pages">
           <div id="pdf-pages" tabindex="0"><div class="pdfViewer"></div></div>
@@ -97,6 +100,28 @@
         <button class="primary" data-t="files.create"></button>
       </form>
       <p id="create-problem" class="problem" role="alert"></p>
+    </dialog>
+
+    <dialog id="setup" class="panel" aria-labelledby="setup-title">
+      <div class="heading">
+        <h2 id="setup-title" data-t="setup.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="setup-form">
+        <label for="setup-main" data-t="setup.main"></label>
+        <select id="setup-main" aria-describedby="setup-main-hint"></select>
+        <p id="setup-main-hint"></p>
+        <label for="setup-engine" data-t="setup.engine"></label>
+        <select id="setup-engine" aria-describedby="setup-engine-hint setup-opens">
+          <option value="pdflatex" data-t="engine.pdflatex"></option>
+          <option value="xelatex" data-t="engine.xelatex"></option>
+          <option value="lualatex" data-t="engine.lualatex"></option>
+        </select>
+        <p id="setup-engine-hint" data-t="setup.engineHint"></p>
+        <p id="setup-opens"></p>
+        <button class="primary" aria-describedby="setup-opens" data-t="setup.apply"></button>
+      </form>
+      <p id="setup-problem" class="problem" role="alert"></p>
     </dialog>
 
     <dialog id="item" class="panel" aria-labelledby="item-title">

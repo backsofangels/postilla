@@ -15,6 +15,7 @@ import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
+import { Setup } from "./setup";
 import { Shared } from "./shared";
 import { Sync } from "./sync";
 import { Versions } from "./versions";
@@ -28,7 +29,11 @@ interface Entry {
 
 const view = new EditorView({ parent: $("editor") });
 const openFolders = new Set<string>();
-const preview = new Preview((path, line) => openFile(path, line));
+const preview: Preview = new Preview(
+  (path, line) => openFile(path, line),
+  () => updateShowInPdf(),
+  (main): Promise<string | undefined> => setup.useXelatex(main),
+);
 /** Long enough not to compile in the middle of a word. */
 const COMPILE_DELAY = 1500;
 let current: Autosave | undefined;
@@ -81,6 +86,24 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   $("status").textContent = "";
   hideProblem();
   markCurrent($("files"));
+  updateShowInPdf();
+  updateOptions();
+  preview.forget();
+}
+
+function updateOptions() {
+  $("pdf-options").hidden = !current || !symbols.documents.length;
+}
+
+function updateShowInPdf() {
+  $("pdf-show").hidden = !current || !preview.hasPdf;
+}
+
+function showInPdf() {
+  if (!current || $("pdf-show").hidden || $("project").hidden || document.querySelector("dialog:modal")) return;
+  search.close();
+  view.focus();
+  preview.reveal(current.path, view.state.doc.lineAt(view.state.selection.main.head).number);
 }
 
 /** Compiles what is on disk, so it saves first. */
@@ -97,6 +120,7 @@ async function compile() {
 
 async function loadSymbols() {
   symbols = await invoke<Symbols>("project_symbols").catch(() => symbols);
+  updateOptions();
 }
 
 /** The whole line, or a part of it. */
@@ -117,6 +141,9 @@ function closeFile() {
   $("hint").hidden = false;
   $("status").textContent = "";
   markCurrent($("files"));
+  updateShowInPdf();
+  updateOptions();
+  preview.forget();
 }
 
 async function openFile(path: string, line?: number, from?: number, to?: number) {
@@ -246,12 +273,28 @@ function showProject(name: string) {
 }
 
 async function openFolder() {
-  if (current && !(await current.flush())) return;
-  if (!(await leaveComments())) return;
+  // Blocked from the start: nothing else may resume the preview while the folder dialog is open.
   await blocking(async () => {
     try {
-      const name = await invoke<string | null>("open_folder");
-      if (name === null) return;
+      if (current && !(await current.flush())) return;
+      if (!(await leaveComments())) return;
+      // No run, queued or new, may reach the new project with the permissions of the old one.
+      await preview.pause();
+      let name: string | null = null;
+      try {
+        name = await invoke<string | null>("open_folder");
+      } catch (error) {
+        preview.resume();
+        // Not compile(): its save would hide the message of this error.
+        if (current) preview.compile(current.path);
+        throw error;
+      }
+      preview.resume();
+      // The same project stays: what was cut short runs again.
+      if (name === null) {
+        compile();
+        return;
+      }
       showProject(name);
       await refreshFiles();
     } catch (error) {
@@ -408,6 +451,24 @@ async function replaced() {
   if (current) compile();
 }
 
+const setup: Setup = new Setup({
+  view,
+  file: () => current,
+  documents: () => symbols.documents,
+  shown: (): string => preview.main,
+  show: showFile,
+  read: readFile,
+  write: writeFile,
+  hold: () => {
+    lastRequest++;
+    clearTimeout(compileTimer);
+    return preview.pause();
+  },
+  release: () => preview.resume(),
+  replaced,
+  compile,
+});
+
 new Sync({
   flush: async () => !current || current.flush(),
   changing,
@@ -456,6 +517,7 @@ for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]
 $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
 $("pdf-compile").onclick = compile;
+$("pdf-show").onclick = showInPdf;
 
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
@@ -474,7 +536,8 @@ window.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-    compile();
+    if (!event.shiftKey) compile();
+    else if (!event.repeat) showInPdf();
   }
 }, true); // Before the editor, where Ctrl+Enter adds a line.
 // Reloading the page (F5) would drop the text typed in the last second.

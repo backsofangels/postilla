@@ -4,6 +4,7 @@ mod files;
 mod project;
 mod search;
 mod symbols;
+mod synctex;
 mod tools;
 mod versions;
 
@@ -15,6 +16,7 @@ use compile::{Compiler, Outcome};
 use project::{Entry, Error};
 use search::{Found, LastReplacement, Replaced};
 use symbols::Symbols;
+use synctex::Place;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -214,14 +216,25 @@ fn compile(
     compiler: State<Compiler>,
     path: &str,
     shown: &str,
+    trusted: bool,
 ) -> Result<Outcome, Error> {
     let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
-    compiler.compile(&root.get()?, path, shown, &cache)
+    compiler.compile(&root.get()?, path, shown, trusted, &cache)
 }
 
 #[tauri::command(async)]
 fn read_pdf(compiler: State<Compiler>) -> Result<Response, Error> {
     compiler.read_pdf().map(Response::new)
+}
+
+#[tauri::command(async)]
+fn find_in_pdf(
+    root: State<Root>,
+    compiler: State<Compiler>,
+    path: &str,
+    line: usize,
+) -> Result<Option<Place>, Error> {
+    compiler.find_in_pdf(&root.get()?, path, line)
 }
 
 #[tauri::command(async)]
@@ -339,6 +352,7 @@ pub fn run() {
             main_file,
             compile,
             read_pdf,
+            find_in_pdf,
             stop_compile,
             versions_status,
             save_version,

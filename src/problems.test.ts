@@ -73,3 +73,40 @@ test("joins the lines that LaTeX breaks at 79 characters", () => {
 test("a clean log has no problems", () => {
   expect(findProblems("LaTeX2e <2025-11-01>\nPackage: hyperref 2025-01-01 v7.0: x\nOutput written on main.pdf")).toEqual([]);
 });
+
+// From MiKTeX 25, which breaks the path of fontspec at 79 characters, in the middle of the line number.
+test("asks for another engine when fontspec meets pdfLaTeX", () => {
+  const log = String.raw`C:\Users\maria\AppData\Local\Programs\MiKTeX\tex/latex/fontspec\fontspec.sty:10
+1: Fatal Package fontspec Error: The fontspec package requires either XeTeX or
+(fontspec)                      LuaTeX.
+(fontspec)                      
+(fontspec)                      You must change your typesetting engine to,
+(fontspec)                      e.g., "xelatex" or "lualatex" instead of
+(fontspec)                      "latex" or "pdflatex".
+
+Type <return> to continue.
+ ...                                              
+                                                  
+l.101 \msg_fatal:nn {fontspec} {cannot-use-pdftex}
+                                                  
+
+LaTeX does not know anything more about this error, sorry.
+
+Try typing <return> to proceed.
+If that doesn't work, type X <return> to quit.
+
+This is a fatal error: LaTeX will abort.
+
+
+
+C:\Users\maria\AppData\Local\Programs\MiKTeX\tex/latex/fontspec\fontspec.sty:10
+1: Emergency stop.
+<read *> 
+         
+l.101 \msg_fatal:nn {fontspec} {cannot-use-pdftex}
+                                                  
+*** (cannot \read from terminal in nonstop modes)`;
+  expect(summary(log)).toEqual([
+    ["tex.needsUnicode", "", "C:/Users/maria/AppData/Local/Programs/MiKTeX/tex/latex/fontspec/fontspec.sty", 101],
+  ]);
+});
