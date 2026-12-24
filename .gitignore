@@ -7,3 +7,13 @@ src-tauri/target/
 *.synctex.gz
 .DS_Store
 .claude/
+.impeccable/
+.idea/
+.vscode/
+
+# Notes and instructions for tools stay on the computer. Only the documents of the project are public.
+*.md
+!/README.md
+!/PRODUCT.md
+!/docs/*.md
+!/design/LEGGIMI.md
