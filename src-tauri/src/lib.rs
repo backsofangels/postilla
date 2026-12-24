@@ -157,9 +157,10 @@ fn compile(
     compiler: State<Compiler>,
     path: &str,
     shown: &str,
+    trusted: bool,
 ) -> Result<Outcome, Error> {
     let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
-    compiler.compile(&root.get()?, path, shown, &cache)
+    compiler.compile(&root.get()?, path, shown, trusted, &cache)
 }
 
 #[tauri::command(async)]

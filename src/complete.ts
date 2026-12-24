@@ -17,9 +17,11 @@ export interface Symbols {
   environments: string[];
   files: string[];
   folders: string[];
+  /** The .tex files that are whole documents. */
+  documents: string[];
 }
 
-export const NO_SYMBOLS: Symbols = { labels: [], citations: [], commands: [], environments: [], files: [], folders: [] };
+export const NO_SYMBOLS: Symbols = { labels: [], citations: [], commands: [], environments: [], files: [], folders: [], documents: [] };
 
 /** `|` is where the cursor goes. */
 const COMMANDS = `

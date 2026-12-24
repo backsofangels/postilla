@@ -15,6 +15,7 @@ import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
+import { Setup } from "./setup";
 import { Sync } from "./sync";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
@@ -27,9 +28,10 @@ interface Entry {
 
 const view = new EditorView({ parent: $("editor") });
 const openFolders = new Set<string>();
-const preview = new Preview(
+const preview: Preview = new Preview(
   (path, line) => openFile(path, line),
   () => updateShowInPdf(),
+  (main): Promise<string | undefined> => setup.useXelatex(main),
 );
 /** Long enough not to compile in the middle of a word. */
 const COMPILE_DELAY = 1500;
@@ -84,7 +86,12 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   hideProblem();
   markCurrent($("files"));
   updateShowInPdf();
+  updateOptions();
   preview.forget();
+}
+
+function updateOptions() {
+  $("pdf-options").hidden = !current || !symbols.documents.length;
 }
 
 function updateShowInPdf() {
@@ -112,6 +119,7 @@ async function compile() {
 
 async function loadSymbols() {
   symbols = await invoke<Symbols>("project_symbols").catch(() => symbols);
+  updateOptions();
 }
 
 /** The whole line, or a part of it. */
@@ -133,6 +141,7 @@ function closeFile() {
   $("status").textContent = "";
   markCurrent($("files"));
   updateShowInPdf();
+  updateOptions();
   preview.forget();
 }
 
@@ -244,12 +253,28 @@ async function leaveComments() {
 }
 
 async function openFolder() {
-  if (current && !(await current.flush())) return;
-  if (!(await leaveComments())) return;
+  // Blocked from the start: nothing else may resume the preview while the folder dialog is open.
   await blocking(async () => {
     try {
-      const name = await invoke<string | null>("open_folder");
-      if (name === null) return;
+      if (current && !(await current.flush())) return;
+      if (!(await leaveComments())) return;
+      // No run, queued or new, may reach the new project with the permissions of the old one.
+      await preview.pause();
+      let name: string | null = null;
+      try {
+        name = await invoke<string | null>("open_folder");
+      } catch (error) {
+        preview.resume();
+        // Not compile(): its save would hide the message of this error.
+        if (current) preview.compile(current.path);
+        throw error;
+      }
+      preview.resume();
+      // The same project stays: what was cut short runs again.
+      if (name === null) {
+        compile();
+        return;
+      }
       lastRequest++;
       openFolders.clear();
       clearTimeout(compileTimer);
@@ -416,6 +441,24 @@ async function replaced() {
   else if (text !== file.saved) showFile(file.path, text);
   if (current) compile();
 }
+
+const setup: Setup = new Setup({
+  view,
+  file: () => current,
+  documents: () => symbols.documents,
+  shown: (): string => preview.main,
+  show: showFile,
+  read: readFile,
+  write: writeFile,
+  hold: () => {
+    lastRequest++;
+    clearTimeout(compileTimer);
+    return preview.pause();
+  },
+  release: () => preview.resume(),
+  replaced,
+  compile,
+});
 
 new Sync({
   flush: async () => !current || current.flush(),
