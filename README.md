@@ -12,7 +12,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 ## Stato del progetto
 
-Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere che:
+Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere che:
 
 - i pacchetti, quando ci sono, stanno nelle [release](https://github.com/backsofangels/postilla/releases), non sono firmati e usano Git e LaTeX del computer;
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS; TeX Live non è ancora stato verificato;
@@ -129,11 +129,11 @@ L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 2. Dopo il merge in `main` si invia un tag con lo stesso numero:
 
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
 
-GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e prepara una bozza nelle [release](https://github.com/backsofangels/postilla/releases), da pubblicare a mano, con il nome `postilla-v0.1.0-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
+GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e prepara una bozza nelle [release](https://github.com/backsofangels/postilla/releases), da pubblicare a mano, con il nome `postilla-v0.1.1-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
 
 I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
 
