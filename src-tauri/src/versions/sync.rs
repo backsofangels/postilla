@@ -368,7 +368,10 @@ impl Repository<'_> {
         }
         let answer = text(&output.stdout);
         // Two versions sent in the same instant: the shared project was changing under ours.
-        if ["cannot lock ref", "failed to update ref"].iter().any(|words| answer.contains(words)) {
+        // The words changed with Git 2.51, and they are the ones of the server.
+        const MOVED: [&str; 4] =
+            ["cannot lock ref", "failed to update ref", "incorrect old value", "reference already exists"];
+        if MOVED.iter().any(|words| answer.contains(words)) {
             Ok(false)
         } else if answer.contains("[remote rejected]") {
             refusal(&output);
