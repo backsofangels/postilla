@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::project::Error;
+use crate::project::{Error, resolve};
 
 pub const FOLDER: &str = "postille";
 const MAX_BYTES: u64 = 256 * 1024;
@@ -75,7 +75,7 @@ pub fn list(root: &Path) -> Result<Comments, Error> {
         let message = small.then(|| fs::read(file.path()).ok()).flatten();
         match message.and_then(|bytes| serde_json::from_slice::<Message>(&bytes).ok()) {
             Some(message) => {
-                let missing = message.place.as_ref().is_some_and(|place| !root.join(&place.file).is_file());
+                let missing = message.place.as_ref().is_some_and(|place| !resolve(root, &place.file).is_ok_and(|file| file.is_file()));
                 found.messages.push(Stored { id: id.to_owned(), missing, message });
             }
             None => found.unread.push(format!("{FOLDER}/{name}")),
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn keeps_each_message_in_its_own_file() {
         let temp = TempDir::new().unwrap();
-        let root = temp.path();
+        let root = &temp.path().canonicalize().unwrap();
         assert!(list(root).unwrap().messages.is_empty());
         fs::write(root.join("main.tex"), "").unwrap();
         let place = json!({ "file": "main.tex", "before": "", "quote": "\"Perché\"\n", "after": "" });
@@ -159,6 +159,15 @@ mod tests {
         assert_eq!(found.messages[0].message, Message { author: "Anna".into(), ..first });
         assert_eq!((found.messages[1].message.author.as_str(), found.messages[0].missing), ("Marco", false));
         assert_eq!(found.unread, ["postille/rotto.json"]);
+    }
+
+    #[test]
+    fn a_comment_about_another_computer_is_one_without_its_file() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let place = json!({ "file": "//example.invalid/x", "before": "", "quote": "x", "after": "" });
+        add(&root, message(json!({ "place": place, "text": "?", "date": "2026-12-24T10:00:00Z" })), "A".into()).unwrap();
+        assert!(list(&root).unwrap().messages[0].missing);
     }
 
     #[test]

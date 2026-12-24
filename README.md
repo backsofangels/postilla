@@ -12,7 +12,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 ## Stato del progetto
 
-Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere che:
+Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere che:
 
 - i pacchetti, quando ci sono, stanno nelle [release](https://github.com/backsofangels/postilla/releases), non sono firmati e usano Git e LaTeX del computer;
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS; TeX Live non è ancora stato verificato;
@@ -32,14 +32,14 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 
 - Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
 - File principale e motore (pdfLaTeX, XeLaTeX, LuaLaTeX) si scelgono dal pulsante "Opzioni". La scelta è scritta nel testo con i commenti `% !TEX root = ...` e `% !TEX program = ...`, quindi arriva anche ai collaboratori con la sincronizzazione. Dal pannello non si può togliere `% !TEX root` da un capitolo: la riga si elimina a mano nel file.
-- A ogni apertura di un progetto Postilla chiede se ti fidi, prima di creare il PDF, con qualsiasi motore. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (LuaLaTeX, `biber` con `biblatex`, anche con Tectonic), anche con modifiche ricevute a progetto aperto.
+- Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (LuaLaTeX, `biber` con `biblatex`, anche con Tectonic), anche con modifiche ricevute a progetto aperto.
 - I programmi esterni avviati da LaTeX sono limitati alla conversione delle figure EPS, e con XeLaTeX non ne parte nessuno. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
 - Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Funziona solo nella direzione dal testo al PDF, e dal preambolo il riquadro può evidenziare uno spazio vuoto.
 
 ### Versioni e collaborazione
 
-- Apertura di un progetto condiviso dal suo indirizzo, senza passare dal terminale.
+- Apertura di un progetto condiviso dal suo indirizzo, senza passare dal terminale. Il progetto deve stare su un server (`http`, `https` o `ssh`): cartelle sul computer e unità di rete non sono supportate per la sincronizzazione.
 - Versioni con un nome, confrontabili parola per parola. Tornare a una versione precedente ne crea una nuova.
 - Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
 - Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
@@ -53,6 +53,8 @@ L'interfaccia è in italiano e in inglese.
 |---|---|---|
 | [Git](https://git-scm.com/) 2.38 o successivo | Versioni e sincronizzazione | Con Git 2.28 funzionano solo le versioni |
 | TeX Live, [MiKTeX](https://miktex.org/download) o [Tectonic](https://tectonic-typesetting.github.io/) | PDF | Tectonic viene usato solo se mancano gli altri due |
+
+Per i file grandi (git-lfs) in un progetto con un file `.lfsconfig` serve Git 2.40 o successivo.
 
 Con Tectonic, gli articoli che usano `biblatex` richiedono anche `biber`, da installare a parte.
 
@@ -75,11 +77,14 @@ Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un col
 
 Postilla usa gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
 
+Se la cartella del progetto contiene impostazioni di Git che Postilla non accetta per sicurezza (per esempio `include`, proxy, certificati o credenziali locali), il progetto si apre e si compila, ma non ha cronologia, commenti né sincronizzazione. Postilla lo segnala con un messaggio.
+
 ## Come tratta il repository
 
 - Ogni versione è un commit. La storia non viene riscritta e l'invio non è mai forzato.
 - I conflitti si calcolano prima di toccare i file del progetto.
 - I file prodotti da LaTeX stanno nella cache dell'app, fuori dal progetto.
+- La cartella `.git` di un progetto ricevuto da altri può far contattare un server a Windows appena la apri in Postilla, anche se poi le sue impostazioni vengono rifiutate. Apri solo cartelle di cui ti fidi.
 - I commenti sono file JSON nella cartella `postille/`, uno per messaggio. Il [formato è documentato](docs/POSTILLE.md) e leggibile da altri programmi.
 
 La corrispondenza tra le parole dell'interfaccia e le operazioni di Git è in [`docs/GIT-SENZA-GIT.md`](docs/GIT-SENZA-GIT.md).
@@ -124,11 +129,11 @@ L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 2. Dopo il merge in `main` si invia un tag con lo stesso numero:
 
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
 
-GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e prepara una bozza nelle [release](https://github.com/backsofangels/postilla/releases), da pubblicare a mano, con il nome `postilla-v0.1.0-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
+GitHub esegue i test, prepara i pacchetti per Windows, macOS e Linux e prepara una bozza nelle [release](https://github.com/backsofangels/postilla/releases), da pubblicare a mano, con il nome `postilla-v0.1.1-<commit>`. Se il tag non corrisponde al numero dell'app, o un sistema non riesce, non pubblica niente.
 
 I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
 

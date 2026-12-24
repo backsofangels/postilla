@@ -9,8 +9,8 @@ use std::process::{Command, Output, Stdio};
 use serde::Serialize;
 
 use super::conflicts::{Conflict, Resolution};
-use super::{Author, Repository, check_id, parts, refusal, text};
-use crate::project::Error;
+use super::{Author, Repository, check_id, folder_path, parts, refusal, stays_inside, text};
+use crate::project::{Error, resolve};
 
 /// Someone else can send a version between our reading and our sending.
 const TRIES: usize = 3;
@@ -82,6 +82,7 @@ pub(super) fn unreachable(output: &Output) -> Error {
             && DISK.iter().any(|end| line.trim_end().ends_with(end))
     };
     match () {
+        _ if has(&["transport '"]) && has(&["' not allowed"]) => Error::OnlyServers,
         _ if message.lines().any(disk) && !has(&["Could not read from remote repository"]) => {
             refusal(output);
             Error::Io
@@ -176,7 +177,11 @@ impl Repository<'_> {
         }
         if self.has_versions()? {
             // Git would refuse to replace files where only the line endings differ.
-            self.run(&["add", "-u", "--", "."])?;
+            // Not `add -u`, which also looks inside submodules.
+            let touched = self.run(&["ls-files", "-z", "--modified"])?;
+            if !touched.is_empty() {
+                self.run_with(&["add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(&touched))?;
+            }
         }
         let settled = resolution.map_or(Ok(true), |chosen| self.settle(&chosen, joined, &mut synced));
         let result = match settled {
@@ -225,7 +230,8 @@ impl Repository<'_> {
 
     /// The last version of the collaborators, or nothing if the shared project is still empty.
     fn fetch(&self, shared: &Shared) -> Result<Option<String>, Error> {
-        let options = ["fetch", "-q", "--no-tags", "--no-recurse-submodules", UPLOAD_PACK, "--"];
+        // A partial clone would leave out the text it is about to need.
+        let options = ["fetch", "-q", "--no-tags", "--no-filter", "--no-recurse-submodules", UPLOAD_PACK, "--"];
         let output = self.network(&[&options[..], &[&shared.remote, &shared.theirs]].concat())?;
         if output.status.success() {
             return Ok(Some(text(&self.run(&["rev-parse", "FETCH_HEAD"])?).trim_end().to_owned()));
@@ -310,7 +316,10 @@ impl Repository<'_> {
 
     /// Goes on to a version that contains the user's last one. Returns the files that stopped it.
     fn advance(&self, next: &str) -> Result<Vec<String>, Error> {
+        self.check_lfs_of(next)?;
         let last = self.last()?;
+        // What `go_back` would write again.
+        self.check_lfs_of(&last)?;
         let args = ["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next];
         let output = self.output(&args, None)?;
         if output.status.success() {
@@ -330,16 +339,21 @@ impl Repository<'_> {
     /// Only what is exactly as in `next` goes back: anything else is not from there.
     fn go_back(&self, last: &str, next: &str) -> Result<(), Error> {
         let top = self.top()?;
+        let real = Path::new(&top).canonicalize()?;
         let changes = parts(&self.run(&["diff-tree", "-r", "-z", "--no-renames", last, next])?);
         for change in changes.chunks_exact(2) {
             let (fields, path) = (change[0].split(' ').collect::<Vec<_>>(), &change[1]);
             let [_, _, _, new, kind] = fields[..] else { continue };
+            if !stays_inside(path) {
+                continue;
+            }
             let file = Path::new(&top).join(path);
             let arrived = if kind == "D" {
                 file.symlink_metadata().is_err()
             } else {
                 let filter = format!("--path={path}");
-                file.is_file() && {
+                // Not through a link that leads elsewhere, nor inside `.git`.
+                resolve(&real, path).is_ok_and(|found| found.is_file()) && {
                     let id = self.output(&["-C", &top, "hash-object", &filter, "--", path], None)?;
                     text(&id.stdout).trim_end() == new
                 }
@@ -363,10 +377,29 @@ impl Repository<'_> {
         Ok(fs::read_to_string(hook).is_ok_and(|hook| hook.contains("git lfs pre-push")))
     }
 
+    /// git-lfs does not obey `GIT_ALLOW_PROTOCOL`: with a folder as the other side it must not send.
+    fn only_servers(&self, remote: &str) -> Result<(), Error> {
+        if self.network_remote {
+            return Err(Error::OnlyServers);
+        }
+        for way in [&["--all"][..], &["--push", "--all"]] {
+            let output = self.output(&[&["remote", "get-url"], way, &["--", remote]].concat(), None)?;
+            // Without a remote of that name, the name is the address.
+            let found = if output.status.success() { text(&output.stdout) } else { remote.to_owned() };
+            if found.lines().any(folder_path) {
+                return Err(Error::OnlyServers);
+            }
+        }
+        Ok(())
+    }
+
     /// False if someone else sent a version in the meantime.
     fn send(&self, shared: &Shared, mine: &str) -> Result<bool, Error> {
         // The hook of git-lfs does not run: without this, large files would stay on this computer.
         if self.uses_lfs()? {
+            self.only_servers(&shared.remote)?;
+            // Another program can have changed it since the project was opened.
+            self.check_lfs_here()?;
             let output = self.network(&["lfs", "push", "--", &shared.remote, &shared.branch])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
@@ -432,6 +465,55 @@ mod tests {
     fn sync(project: &Project) -> Synced {
         let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
         project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
+    }
+
+    #[test]
+    fn does_not_receive_an_address_of_large_files_that_is_not_a_server() {
+        let (anna, marco) = pair();
+        anna.write(".LFSconfig", "[lfs]\nurl = file:///example.invalid/x\n");
+        anna.raw(&["add", ".LFSconfig"]);
+        anna.raw(&["commit", "-q", "-m", "Indirizzo"]);
+        anna.raw(&["push", "-q", "origin", "main"]);
+        let unchanged = |marco: &Project, got: Synced| {
+            assert_eq!(got.problem, Some(Error::UnsafeSettings));
+            assert_eq!(marco.read(".LFSconfig"), None);
+        };
+        // As it is, and joined with a version of one's own, also while settling conflicts.
+        unchanged(&marco, sync(&marco));
+        marco.write("capitoli/metodo.tex", "Altro metodo.\n");
+        unchanged(&marco, sync(&marco));
+        let mine = marco.git(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        let theirs = anna.raw(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        let chosen = Some(Resolution { mine: mine.clone(), theirs, picks: Vec::new() });
+        unchanged(&marco, marco.open().sync("Modifiche", "Riuniti", chosen, author("marco")).unwrap());
+        assert_eq!(marco.git(&["rev-parse", "HEAD"]).trim_end(), mine);
+    }
+
+    #[test]
+    fn sends_large_files_only_to_servers() {
+        let project = Project::started();
+        project.write(".git/hooks/pre-push", "git lfs pre-push\n");
+        let shared = Shared {
+            remote: "origin".into(),
+            branch: "main".into(),
+            theirs: "refs/heads/main".into(),
+            known: true,
+        };
+        let mine = project.git(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        let folder = project.outside("condiviso.git");
+        project.git(&["init", "-q", "--bare", "-b", "main", &folder]);
+        project.git(&["remote", "add", "origin", &folder]);
+        let send = || project.open().send(&shared, &mine);
+        assert_eq!(send(), Err(Error::OnlyServers));
+        project.raw(&["config", "remote.origin.url", "https://example.invalid/r.git"]);
+        project.raw(&["config", "remote.origin.pushurl", &folder]);
+        assert_eq!(send(), Err(Error::OnlyServers));
+
+        // Written after the project was opened, by another program.
+        project.raw(&["config", "--unset", "remote.origin.pushurl"]);
+        let repository = project.open();
+        project.write(".lfsconfig", "[lfs]\nurl = file:///example.invalid/x\n");
+        assert_eq!(repository.send(&shared, &mine), Err(Error::UnsafeSettings));
     }
 
     #[test]
@@ -722,6 +804,28 @@ mod tests {
     }
 
     #[test]
+    fn receives_whole_files_in_a_partial_clone() {
+        let (anna, marco) = pair();
+        let shared = format!("--git-dir={}", anna.outside("condiviso.git"));
+        anna.git(&[&shared, "config", "uploadpack.allowFilter", "true"]);
+        marco.git(&["config", "remote.origin.promisor", "true"]);
+        marco.git(&["config", "remote.origin.partialclonefilter", "blob:none"]);
+        anna.write("main.tex", "Di Anna.\n");
+        sync(&anna);
+        assert_eq!(sync(&marco).problem, None);
+        assert_eq!(marco.read("main.tex").unwrap(), "Di Anna.\n");
+    }
+
+    #[test]
+    fn syncs_only_with_servers() {
+        let project = Project::started();
+        project.git(&["remote", "add", "origin", "git://127.0.0.1:9/x"]);
+        project.write("main.tex", "Nuovo.\n");
+        let synced = sync(&project);
+        assert_eq!((synced.saved, synced.sent, synced.problem), (true, false, Some(Error::OnlyServers)));
+    }
+
+    #[test]
     fn hides_names_and_passwords_of_the_address() {
         assert_eq!(readable("https://anna:se@greto@github.com/gruppo/articolo.git"), "github.com/gruppo/articolo");
         assert_eq!(readable("git@github.com:gruppo/articolo.git"), "github.com:gruppo/articolo");
@@ -733,6 +837,7 @@ mod tests {
     #[test]
     fn tells_the_disk_the_access_and_the_certificate_apart() {
         for (message, expected) in [
+            ("fatal: transport 'git' not allowed", Error::OnlyServers),
             ("error: unable to create file main.tex: Permission denied\nfatal: unable to checkout working tree", Error::Io),
             ("fatal: could not create work tree dir 'new': Permission denied", Error::Io),
             ("fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output", Error::Io),
@@ -771,17 +876,21 @@ mod tests {
     fn goes_back_when_a_file_is_locked() {
         use std::os::windows::fs::OpenOptionsExt;
         let (anna, marco) = pair();
+        anna.write("tolto.tex", "Vecchio.\n");
+        sync(&anna);
+        sync(&marco);
         anna.write("a prima.tex", "Nuovo.\n");
         anna.write("capitoli/metodo.tex", "Di Anna.\n");
         anna.write("main.tex", "Di Anna.\n");
+        fs::remove_file(anna.root.join("tolto.tex")).unwrap();
         sync(&anna);
         let before = marco.git(&["rev-parse", "HEAD"]);
         let locked = fs::OpenOptions::new().read(true).share_mode(1).open(marco.root.join("main.tex")).unwrap();
         assert_eq!(sync(&marco).problem, Some(Error::GitLocked));
         assert_eq!(marco.read("capitoli/metodo.tex").unwrap(), "Perché il metodo è così.\n");
-        assert!(marco.read("a prima.tex").is_none() && marco.clean());
+        assert!(marco.read("a prima.tex").is_none() && marco.read("tolto.tex").is_some() && marco.clean());
         assert_eq!(marco.git(&["rev-parse", "HEAD"]), before);
         drop(locked);
-        assert_eq!(sync(&marco).received.len(), 3);
+        assert_eq!(sync(&marco).received.len(), 4);
     }
 }

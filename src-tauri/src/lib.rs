@@ -8,7 +8,7 @@ mod synctex;
 mod tools;
 mod versions;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use comments::{Comments, Message};
@@ -23,20 +23,37 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use versions::{Author, Change, Comparison, Downloads, Proposal, Resolution, Status, Synced, Version, Versions};
 
 /// The open project folder. Only the folder dialog can change it, or a project just downloaded in a new
-/// folder, so the web side cannot reach files the user did not choose.
+/// folder, so the web side cannot reach files the user did not choose. With it, whether the user said that
+/// it may run code, which the web side cannot say in their place.
 #[derive(Default)]
-struct Root(Mutex<Option<PathBuf>>);
+struct Root(Mutex<Option<(PathBuf, bool)>>);
 
 impl Root {
     fn get(&self) -> Result<PathBuf, Error> {
+        self.current().map(|(folder, _)| folder)
+    }
+
+    /// The folder and whether it is trusted, as they are in the same instant.
+    fn current(&self) -> Result<(PathBuf, bool), Error> {
         self.0.lock().unwrap().clone().ok_or(Error::Missing)
+    }
+
+    /// False if `folder` is no longer the open one.
+    fn trust(&self, folder: &Path) -> bool {
+        match self.0.lock().unwrap().as_mut() {
+            Some((open, trusted)) if open == folder => {
+                *trusted = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Returns the folder name.
     fn open(&self, folder: PathBuf) -> Result<String, Error> {
         let folder = folder.canonicalize()?;
         let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
-        *self.0.lock().unwrap() = Some(folder);
+        *self.0.lock().unwrap() = Some((folder, false));
         Ok(name)
     }
 }
@@ -204,6 +221,25 @@ fn confirm(window: WebviewWindow, question: String, yes: String, no: String) -> 
     window.dialog().message(question).title("Postilla").buttons(buttons).parent(&window).blocking_show()
 }
 
+/// The question, the button that accepts and the one that does not, from the files of the interface.
+fn trust_texts(language: &str) -> Result<[String; 3], Error> {
+    let file = match language {
+        "it" => include_str!("../../src/i18n/it.json"),
+        _ => include_str!("../../src/i18n/en.json"),
+    };
+    let all: serde_json::Value = serde_json::from_str(file).map_err(|_| Error::Io)?;
+    let text = |key: &str| all[key].as_str().map(str::to_owned).ok_or(Error::Io);
+    Ok([text("pdf.trustWarning")?, text("pdf.allowTrust")?, text("files.keep")?])
+}
+
+/// Asks here, with words the web side cannot change. True if the open project is now trusted.
+#[tauri::command(async)]
+fn trust_project(window: WebviewWindow, root: State<Root>, language: &str) -> Result<bool, Error> {
+    let folder = root.get()?;
+    let [question, yes, no] = trust_texts(language)?;
+    Ok(confirm(window, question, yes, no) && root.trust(&folder))
+}
+
 #[tauri::command(async)]
 fn main_file(root: State<Root>, path: &str, shown: &str) -> Result<String, Error> {
     Compiler::main_file(&root.get()?, path, shown)
@@ -216,10 +252,10 @@ fn compile(
     compiler: State<Compiler>,
     path: &str,
     shown: &str,
-    trusted: bool,
 ) -> Result<Outcome, Error> {
     let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
-    compiler.compile(&root.get()?, path, shown, trusted, &cache)
+    let (folder, trusted) = root.current()?;
+    compiler.compile(&folder, path, shown, trusted, &cache)
 }
 
 #[tauri::command(async)]
@@ -349,6 +385,7 @@ pub fn run() {
             undo_replacement,
             project_symbols,
             confirm,
+            trust_project,
             main_file,
             compile,
             read_pdf,
@@ -373,4 +410,33 @@ pub fn run() {
                 app.state::<Downloads>().stop();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trusts_a_project_only_until_one_is_opened() {
+        let (project, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = Root::default();
+        assert_eq!(root.current(), Err(Error::Missing));
+        root.open(project.path().to_owned()).unwrap();
+        let (folder, trusted) = root.current().unwrap();
+        assert!(!trusted);
+        assert!(!root.trust(&other.path().canonicalize().unwrap()) && !root.current().unwrap().1);
+        assert!(root.trust(&folder) && root.current().unwrap().1);
+        root.open(project.path().to_owned()).unwrap();
+        assert!(!root.current().unwrap().1);
+    }
+
+    #[test]
+    fn asks_in_both_languages() {
+        for language in ["it", "en"] {
+            let texts = trust_texts(language).unwrap();
+            assert!(texts.iter().all(|text| !text.is_empty()), "{language}");
+        }
+        assert_eq!(trust_texts("xx"), trust_texts("en"));
+        assert_ne!(trust_texts("it"), trust_texts("en"));
+    }
 }
