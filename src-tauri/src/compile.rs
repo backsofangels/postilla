@@ -933,6 +933,31 @@ mod tests {
         assert_eq!(files.len(), 3, "{files:?}");
     }
 
+    /// The autosave stops the compilation to replace the file it holds.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs TeX Live or MiKTeX"]
+    fn stop_frees_the_source_for_saving() {
+        let text = "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}";
+        let (temp, root) = project(&[("main.tex", text)]);
+        let compiler = Compiler::default();
+        let save = |new: &str| crate::project::save(&root, "main.tex", new, text);
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", &temp.path().join("out")));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            let mut held = false;
+            while !held && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                held = save(text) == Err(Error::InUse);
+            }
+            compiler.stop();
+            assert_eq!(run.join().unwrap().unwrap_err(), Error::Stopped);
+            assert!(held, "LaTeX never held the file");
+        });
+        assert_eq!(save("nuovo"), Ok(()));
+        assert_eq!(fs::read_to_string(root.join("main.tex")).unwrap(), "nuovo");
+    }
+
     #[test]
     #[ignore = "needs TeX Live or MiKTeX"]
     fn stop_ends_an_endless_document() {

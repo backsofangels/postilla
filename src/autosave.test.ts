@@ -58,3 +58,56 @@ test("a refused save keeps the text and says so, then discard lets go", async ()
   expect(await file.flush()).toBe(true);
   expect(d.content).toBe("by Marco");
 });
+
+/** A file that cannot be replaced while `busy`, like one that LaTeX is reading on Windows. */
+function held() {
+  const d = disk("");
+  const it = {
+    d,
+    busy: true,
+    write: async (path: string, text: string, expected: string) => {
+      if (it.busy) throw "in_use";
+      await d.write(path, text, expected);
+    },
+  };
+  return it;
+}
+
+test("a file in use is saved later, with no more typing", async () => {
+  const h = held();
+  const file = new Autosave("a.tex", "", h.write, () => {});
+  file.changed(() => "mine");
+  expect(await file.flush()).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect([h.d.content, file.text]).toEqual(["", "mine"]);
+  h.busy = false;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect([h.d.content, file.clean]).toEqual(["mine", true]);
+});
+
+test("when the user waits, the compilation is stopped to save", async () => {
+  const h = held();
+  const holder = {
+    running: true,
+    pause: vi.fn(async () => void (h.busy = false)),
+    resume: vi.fn(),
+  };
+  const file = new Autosave("a.tex", "", h.write, () => {});
+  file.changed(() => "mine");
+  const saved = file.flushPausing(holder);
+  await vi.advanceTimersByTimeAsync(200);
+  expect([await saved, h.d.content]).toEqual([true, "mine"]);
+  expect(holder.resume).toHaveBeenCalledOnce();
+});
+
+test("another refusal neither stops the compilation nor is retried", async () => {
+  const d = disk("by Marco");
+  const holder = { running: true, pause: vi.fn(), resume: vi.fn() };
+  const file = new Autosave("a.tex", "", d.write, () => {});
+  file.changed(() => "mine");
+  const saved = file.flushPausing(holder);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await saved).toBe(false);
+  expect(holder.pause).not.toHaveBeenCalled();
+  expect(d.write).toHaveBeenCalledTimes(1);
+});
