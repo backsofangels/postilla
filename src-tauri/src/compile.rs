@@ -943,7 +943,7 @@ mod tests {
         let compiler = Compiler::default();
         let save = |new: &str| crate::project::save(&root, "main.tex", new, text);
         std::thread::scope(|scope| {
-            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", &temp.path().join("out")));
+            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", true, &temp.path().join("out")));
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             let mut held = false;
             while !held && std::time::Instant::now() < deadline {
