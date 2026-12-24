@@ -702,6 +702,8 @@ mod tests {
         marco.git(&["checkout", "-q", "-b", "master"]);
         assert_eq!(sync(&marco).problem, Some(Error::NoCounterpart));
 
+        // Made in the same second as Anna's, its first version would be the very same one.
+        alone.git(&["commit", "-q", "--amend", "-m", "Da solo"]);
         alone.git(&["remote", "add", "origin", &anna.outside("condiviso.git")]);
         assert_eq!(sync(&alone).problem, Some(Error::Unrelated));
         assert_eq!(alone.read("main.tex").unwrap(), "Uno due tre.\n");
