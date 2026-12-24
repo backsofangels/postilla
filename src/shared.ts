@@ -171,6 +171,7 @@ export function problemOf(error: unknown, address: string): [Key, string] {
     case "io":
     case "in_use":
     case "missing":
+    case "unsafe_settings":
       return ["shared.notWritten", "shared-choose"];
     case "no_git":
       return ["shared.noGit", "shared-close"];

@@ -12,12 +12,12 @@ use serde::Serialize;
 use tempfile::Builder;
 
 use super::sync::{readable, unreachable};
-use super::{Repository, Versions, refusal, text};
+use super::{IGNORE_DIRTY, Repository, Versions, refusal, text};
 use crate::files::{allowed, check_name, free};
 use crate::project::Error;
 use crate::tools::plain;
 
-const PROTOCOLS: [&str; 3] = ["https", "http", "ssh"];
+pub(super) const PROTOCOLS: [&str; 3] = ["https", "http", "ssh"];
 const MOMENT: Duration = Duration::from_millis(100);
 
 /// What to show before the download.
@@ -207,7 +207,7 @@ impl Repository<'_> {
         }
 
         // A missing file would look like one the user deleted, and the first exchange would delete it for all.
-        let args = ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-cr-at-eol", "HEAD"];
+        let args = ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-cr-at-eol", IGNORE_DIRTY, "HEAD"];
         let output = self.stoppable(&[&args])?;
         if output.status.success() { Ok(()) } else { Err(refusal(&output)) }
     }
@@ -569,7 +569,7 @@ mod tests {
         let user = anna();
         let local = server.project("locale.git", "main").replace('\\', "/");
         user.set(&format!("[url \"file:///{local}\"]\ninsteadOf = {address}\n"));
-        assert_eq!(user.download(&address), Err(Error::GitRefused));
+        assert_eq!(user.download(&address), Err(Error::OnlyServers));
         assert!(user.names().is_empty());
     }
 

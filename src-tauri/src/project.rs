@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 use tempfile::NamedTempFile;
@@ -42,6 +42,10 @@ pub enum Error {
     Untrusted,
     NotSent,
     PushRefused,
+    /// Git settings of the folder that cannot be neutralised.
+    UnsafeSettings,
+    /// The shared project is not on a server: a folder, a network drive or an old protocol.
+    OnlyServers,
     Unrelated,
     OldGit,
     Io,
@@ -67,10 +71,19 @@ pub struct Entry {
     folder: bool,
 }
 
-/// `root` must be canonical. Follows links, then refuses what is outside.
+/// `root` must be canonical. Follows links, then refuses what is outside, and the history of Git.
 pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, Error> {
+    // Before the disk is touched: Windows contacts the server of a network path just to look at it.
+    if Path::new(path).components().any(|part| matches!(part, Component::Prefix(_) | Component::RootDir)) {
+        return Err(Error::Outside);
+    }
     let full = root.join(path).canonicalize()?;
-    if full.starts_with(root) { Ok(full) } else { Err(Error::Outside) }
+    let inside = full.strip_prefix(root).map_err(|_| Error::Outside)?;
+    // After `canonicalize`, so that short names and links are seen for what they are.
+    if inside.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".git")) {
+        return Err(Error::Outside);
+    }
+    Ok(full)
 }
 
 /// Relative to the project, always with `/`.
@@ -223,6 +236,23 @@ mod tests {
         assert_eq!(list(&root, ".."), Err(Error::Outside));
         assert_eq!(fs::read(absolute).unwrap(), b"fuori");
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn keeps_out_of_the_git_folder_and_off_the_network() {
+        let (_temp, root) = project();
+        fs::write(root.join(".git/config"), "x").unwrap();
+        fs::write(root.join(".gitignore"), "x").unwrap();
+        for path in [".git/config", ".GIT/config", "capitoli/../.git/config"] {
+            // Where names are case sensitive, the second one is simply not there.
+            let expected = if root.join(path).exists() { Error::Outside } else { Error::Missing };
+            assert_eq!(read(&root, path).err(), Some(expected), "{path}");
+        }
+        assert_eq!(save(&root, ".git/config", "y", "x"), Err(Error::Outside));
+        assert_eq!(save_copy(&root, ".git/config", "y"), Err(Error::Outside));
+        assert_eq!(read(&root, "//example.invalid/x"), Err(Error::Outside));
+        assert_eq!(read(&root, ".gitignore").unwrap(), "x");
+        assert_eq!(read(&root, "capitoli/../main.tex").unwrap(), "Perché\r\nsì\r\n");
     }
 
     #[test]

@@ -255,7 +255,10 @@
   "pdf.needsPermission": "Serve il tuo permesso per creare il PDF.",
   "pdf.trustWarning": "Creare il PDF può eseguire codice contenuto nel progetto, che può leggere e cambiare i tuoi file. Continua solo se ti fidi di chi ci lavora. Vale finché il progetto è aperto.",
   "pdf.allowTrust": "Mi fido, crea il PDF",
+  "pdf.askTrust": "Dai il permesso",
   "tex.useXelatex": "Usa XeLaTeX",
   "tex.luaWithTectonic": "Il file principale chiede LuaLaTeX, ma qui c'è solo Tectonic, che usa XeTeX: il PDF può essere diverso o non riuscire. Per LuaLaTeX installa TeX Live o MiKTeX.",
-  "error.setup_read_only": "La scelta non è stata salvata: il file in cui va scritta è di sola lettura. Non è cambiato niente. Rendilo modificabile, poi riprova."
+  "error.setup_read_only": "La scelta non è stata salvata: il file in cui va scritta è di sola lettura. Non è cambiato niente. Rendilo modificabile, poi riprova.",
+  "error.unsafe_settings": "Questa cartella contiene impostazioni di Git che Postilla non accetta per sicurezza, quindi cronologia, commenti nuovi e sincronizzazione non sono disponibili. Puoi comunque scrivere e creare il PDF. Se il progetto è su un server, premi \"Apri un altro progetto\" e incolla il suo indirizzo. Altrimenti chiedi a chi ti aiuta con il computer.",
+  "error.only_servers": "Questo progetto è condiviso tramite una cartella o un collegamento che Postilla non usa per sicurezza. Chiedi a chi lo gestisce di metterlo su un server come GitHub o GitLab."
 }
