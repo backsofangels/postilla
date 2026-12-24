@@ -146,6 +146,7 @@ impl Versions {
                     return Err(Error::UnsafeSettings);
                 }
             }
+            repository.check_lfs_here()?;
             #[cfg(test)]
             if self.run_hooks.load(std::sync::atomic::Ordering::Relaxed) {
                 repository.safe.retain(|setting| !setting.starts_with("core.hooksPath="));
@@ -202,6 +203,9 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
     for &(key, value) in &theirs {
         let (section, rest) = key.split_once('.').unwrap_or((key, ""));
         let (part, name) = rest.rsplit_once('.').unwrap_or(("", rest));
+        if !lfs_safe(&format!("{key}={value}")) {
+            return refused(section, name);
+        }
         let starts = match (section, name) {
             // The values of `git lfs install --local`.
             ("filter", "clean" | "smudge" | "process") => !matches!(
@@ -267,6 +271,24 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
     Some(safe)
 }
 
+/// git-lfs ignores `GIT_ALLOW_PROTOCOL`, and a folder or network path as its address can lead the computer
+/// to someone else's server. It reads `git config --list` one line at a time, so a value with a newline
+/// adds a setting: read the same way. An included file is refused, as it can say anything.
+fn lfs_safe(listing: &str) -> bool {
+    listing.lines().all(|line| {
+        let (key, value) = line.split_once('=').unwrap_or((line, ""));
+        let key = key.to_ascii_lowercase();
+        let address = matches!(&*key, "lfs.url" | "lfs.pushurl")
+            || key.starts_with("remote.") && (key.ends_with(".lfsurl") || key.ends_with(".lfspushurl"));
+        let server = match value.split_once("://") {
+            Some((scheme, _)) => PROTOCOLS.contains(&&*scheme.to_ascii_lowercase()),
+            // The short form of SSH, `user@server:path`.
+            None => value.contains('@') && download::clean(value).is_some_and(|clean| clean == value),
+        };
+        !(key.starts_with("include.") || key.starts_with("includeif.") || address && !server)
+    })
+}
+
 /// Says which setting stopped it, for who helps the user. Without the middle of the key, which can be an
 /// address with a password, and never the value.
 fn refused<T>(section: &str, name: &str) -> Option<T> {
@@ -320,6 +342,56 @@ impl Repository<'_> {
             self.folder.ancestors().map(|f| f.join("gitconfig")).find(|f| f.is_file()).unwrap_or("/dev/null".into()),
         );
         command
+    }
+
+    /// Every `.lfsconfig` git-lfs can read now: the file, then the index and the last version without it.
+    fn check_lfs_here(&self) -> Result<(), Error> {
+        let up = "../".repeat(self.prefix.as_deref().unwrap_or_default().matches('/').count());
+        let file = format!("{up}.lfsconfig");
+        match self.folder.join(&file).symlink_metadata() {
+            // It could lead to a file that nobody reads here.
+            Ok(data) if data.is_symlink() => return Err(Error::UnsafeSettings),
+            Ok(data) if data.is_file() => self.check_lfs_config(&["--file", &file])?,
+            _ => {}
+        }
+        let index = ["-C", &up, "ls-files", "-z", "-s", "--", ".lfsconfig"];
+        for args in [&index[..], &["ls-tree", "-z", "--full-tree", "HEAD"]] {
+            let output = self.output(args, None)?;
+            // Nothing to read before the first version, and git-lfs cannot read what Git cannot.
+            if output.status.success() {
+                self.check_lfs_listed(&output.stdout)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Before the files of a version reach the folder.
+    fn check_lfs_of(&self, id: &str) -> Result<(), Error> {
+        self.check_lfs_listed(&self.run(&["ls-tree", "-z", "--full-tree", id])?)
+    }
+
+    /// The lines of `ls-tree` or `ls-files -s`.
+    fn check_lfs_listed(&self, listing: &[u8]) -> Result<(), Error> {
+        for entry in parts(listing) {
+            let Some((fields, name)) = entry.split_once('\t') else { continue };
+            // Windows opens it whatever its capitals.
+            if !name.eq_ignore_ascii_case(".lfsconfig") {
+                continue;
+            }
+            let mut fields = fields.split(' ');
+            let (Some("100644" | "100755"), Some(id)) = (fields.next(), fields.find(|f| f.len() >= 40)) else {
+                return Err(Error::UnsafeSettings);
+            };
+            self.check_lfs_config(&["--blob", id])?;
+        }
+        Ok(())
+    }
+
+    fn check_lfs_config(&self, source: &[&str]) -> Result<(), Error> {
+        let output = self.output(&[&["config", "--list"], source].concat(), None)?;
+        // What Git cannot read, git-lfs cannot read either.
+        let safe = !output.status.success() || lfs_safe(&text(&output.stdout));
+        if safe { Ok(()) } else { Err(Error::UnsafeSettings) }
     }
 
     fn output(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, Error> {
@@ -618,6 +690,7 @@ impl Repository<'_> {
     ) -> Result<Vec<String>, Error> {
         check_id(id)?;
         self.check_ready()?;
+        self.check_lfs_of(id)?;
         self.check_author(&author)?;
         self.set_author(author)?;
         let unsaved = self.unsaved()?.0;
@@ -766,6 +839,11 @@ mod tests {
 
         pub fn git(&self, args: &[&str]) -> String {
             text(&self.open().run(args).unwrap())
+        }
+
+        /// Without the checks of `open`, to put in the project what it refuses.
+        pub fn raw(&self, args: &[&str]) -> String {
+            raw(&self.root, args)
         }
 
         pub fn write(&self, path: &str, text: &str) {
@@ -1045,6 +1123,68 @@ mod tests {
         let value = |name: &str| command.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value);
         assert_eq!(value("GIT_NO_LAZY_FETCH"), Some("1".as_ref()));
         assert_eq!(value("GIT_ALLOW_PROTOCOL"), Some("https:http:ssh:file".as_ref()));
+    }
+
+    pub fn raw(folder: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(["-c", "user.name=Anna", "-c", "user.email=anna@example.org"])
+            .args(args)
+            .envs([("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null")])
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+
+    #[test]
+    fn large_files_come_only_from_servers() {
+        for good in ["https://example.invalid", "HTTP://example.invalid/a", "ssh://git@example.invalid/a", "git@example.invalid:a"] {
+            assert!(lfs_safe(&format!("lfs.url={good}\n")), "{good}");
+        }
+        for bad in ["", "file:///example.invalid/x", "/example.invalid/x", "example.invalid/x", "git@example.invalid/x"] {
+            for key in ["lfs.url", "lfs.pushurl", "remote.a.b.lfsurl", "remote.origin.lfspushurl"] {
+                assert!(!lfs_safe(&format!("{key}={bad}\n")), "{key}={bad}");
+            }
+        }
+        // git-lfs reads one setting per line, also inside a value.
+        assert!(!lfs_safe("lfs.fetchexclude=x\nlfs.url=file:///example.invalid/x\n"));
+        assert!(!lfs_safe("include.path=other\n"));
+    }
+
+    #[test]
+    fn refuses_an_address_of_large_files_that_is_not_a_server() {
+        const BAD: &str = "[lfs]\nurl = file:///example.invalid/x\n";
+        let refused = |project: &Project, folder: &Path| {
+            assert_eq!(project.versions.open(folder).err(), Some(Error::UnsafeSettings));
+        };
+        let project = Project::started();
+        project.write(".lfsconfig", "[lfs]\nurl = https://example.invalid/a\n");
+        project.save("Server");
+        project.open();
+
+        // The folder, also for a project in a folder inside it.
+        project.write(".lfsconfig", BAD);
+        refused(&project, &project.root);
+        refused(&project, &project.root.join("capitoli").canonicalize().unwrap());
+
+        // git-lfs reads the index, then the last version, when the file is not there.
+        project.raw(&["add", ".lfsconfig"]);
+        fs::remove_file(project.root.join(".lfsconfig")).unwrap();
+        refused(&project, &project.root);
+        project.raw(&["commit", "-q", "-m", "Cartella"]);
+        let old = project.raw(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        project.raw(&["rm", "-q", "--cached", ".lfsconfig"]);
+        refused(&project, &project.root);
+
+        // An older version is not brought back.
+        project.raw(&["commit", "-q", "-m", "Senza"]);
+        let restored = project.open().restore(&old, "Torna", "-", None);
+        assert_eq!((restored, project.read(".lfsconfig")), (Err(Error::UnsafeSettings), None));
+
+        // The settings that come with a zip.
+        project.git(&["config", "remote.origin.lfsurl", "file:///example.invalid/x"]);
+        refused(&project, &project.root);
     }
 
     #[test]

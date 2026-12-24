@@ -316,6 +316,7 @@ impl Repository<'_> {
 
     /// Goes on to a version that contains the user's last one. Returns the files that stopped it.
     fn advance(&self, next: &str) -> Result<Vec<String>, Error> {
+        self.check_lfs_of(next)?;
         let last = self.last()?;
         let args = ["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next];
         let output = self.output(&args, None)?;
@@ -443,6 +444,28 @@ mod tests {
     fn sync(project: &Project) -> Synced {
         let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
         project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
+    }
+
+    #[test]
+    fn does_not_receive_an_address_of_large_files_that_is_not_a_server() {
+        let (anna, marco) = pair();
+        anna.write(".LFSconfig", "[lfs]\nurl = file:///example.invalid/x\n");
+        anna.raw(&["add", ".LFSconfig"]);
+        anna.raw(&["commit", "-q", "-m", "Indirizzo"]);
+        anna.raw(&["push", "-q", "origin", "main"]);
+        let unchanged = |marco: &Project, got: Synced| {
+            assert_eq!(got.problem, Some(Error::UnsafeSettings));
+            assert_eq!(marco.read(".LFSconfig"), None);
+        };
+        // As it is, and joined with a version of one's own, also while settling conflicts.
+        unchanged(&marco, sync(&marco));
+        marco.write("capitoli/metodo.tex", "Altro metodo.\n");
+        unchanged(&marco, sync(&marco));
+        let mine = marco.git(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        let theirs = anna.raw(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        let chosen = Some(Resolution { mine: mine.clone(), theirs, picks: Vec::new() });
+        unchanged(&marco, marco.open().sync("Modifiche", "Riuniti", chosen, author("marco")).unwrap());
+        assert_eq!(marco.git(&["rev-parse", "HEAD"]).trim_end(), mine);
     }
 
     #[test]
