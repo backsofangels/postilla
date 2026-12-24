@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde::Serialize;
 
 use super::conflicts::{Conflict, Resolution};
-use super::{Author, Repository, check_id, parts, refusal, stays_inside, text};
+use super::{Author, Repository, check_id, folder_path, parts, refusal, stays_inside, text};
 use crate::project::{Error, resolve};
 
 /// Someone else can send a version between our reading and our sending.
@@ -318,6 +318,8 @@ impl Repository<'_> {
     fn advance(&self, next: &str) -> Result<Vec<String>, Error> {
         self.check_lfs_of(next)?;
         let last = self.last()?;
+        // What `go_back` would write again.
+        self.check_lfs_of(&last)?;
         let args = ["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next];
         let output = self.output(&args, None)?;
         if output.status.success() {
@@ -375,10 +377,29 @@ impl Repository<'_> {
         Ok(fs::read_to_string(hook).is_ok_and(|hook| hook.contains("git lfs pre-push")))
     }
 
+    /// git-lfs does not obey `GIT_ALLOW_PROTOCOL`: with a folder as the other side it must not send.
+    fn only_servers(&self, remote: &str) -> Result<(), Error> {
+        if self.network_remote {
+            return Err(Error::OnlyServers);
+        }
+        for way in [&["--all"][..], &["--push", "--all"]] {
+            let output = self.output(&[&["remote", "get-url"], way, &["--", remote]].concat(), None)?;
+            // Without a remote of that name, the name is the address.
+            let found = if output.status.success() { text(&output.stdout) } else { remote.to_owned() };
+            if found.lines().any(folder_path) {
+                return Err(Error::OnlyServers);
+            }
+        }
+        Ok(())
+    }
+
     /// False if someone else sent a version in the meantime.
     fn send(&self, shared: &Shared, mine: &str) -> Result<bool, Error> {
         // The hook of git-lfs does not run: without this, large files would stay on this computer.
         if self.uses_lfs()? {
+            self.only_servers(&shared.remote)?;
+            // Another program can have changed it since the project was opened.
+            self.check_lfs_here()?;
             let output = self.network(&["lfs", "push", "--", &shared.remote, &shared.branch])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
@@ -466,6 +487,33 @@ mod tests {
         let chosen = Some(Resolution { mine: mine.clone(), theirs, picks: Vec::new() });
         unchanged(&marco, marco.open().sync("Modifiche", "Riuniti", chosen, author("marco")).unwrap());
         assert_eq!(marco.git(&["rev-parse", "HEAD"]).trim_end(), mine);
+    }
+
+    #[test]
+    fn sends_large_files_only_to_servers() {
+        let project = Project::started();
+        project.write(".git/hooks/pre-push", "git lfs pre-push\n");
+        let shared = Shared {
+            remote: "origin".into(),
+            branch: "main".into(),
+            theirs: "refs/heads/main".into(),
+            known: true,
+        };
+        let mine = project.git(&["rev-parse", "HEAD"]).trim_end().to_owned();
+        let folder = project.outside("condiviso.git");
+        project.git(&["init", "-q", "--bare", "-b", "main", &folder]);
+        project.git(&["remote", "add", "origin", &folder]);
+        let send = || project.open().send(&shared, &mine);
+        assert_eq!(send(), Err(Error::OnlyServers));
+        project.raw(&["config", "remote.origin.url", "https://example.invalid/r.git"]);
+        project.raw(&["config", "remote.origin.pushurl", &folder]);
+        assert_eq!(send(), Err(Error::OnlyServers));
+
+        // Written after the project was opened, by another program.
+        project.raw(&["config", "--unset", "remote.origin.pushurl"]);
+        let repository = project.open();
+        project.write(".lfsconfig", "[lfs]\nurl = file:///example.invalid/x\n");
+        assert_eq!(repository.send(&shared, &mine), Err(Error::UnsafeSettings));
     }
 
     #[test]

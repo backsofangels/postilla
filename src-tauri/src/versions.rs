@@ -57,6 +57,8 @@ pub struct Repository<'a> {
     prefix: Option<String>,
     /// Settings that win over the folder's own.
     safe: Vec<String>,
+    /// The folder names a network folder as the other side: git-lfs must not reach for it.
+    network_remote: bool,
     network: &'a Runner,
     _turn: MutexGuard<'a, ()>,
 }
@@ -132,12 +134,14 @@ impl Versions {
         let git =
             search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
         let (folder, network, safe) = (plain(root), &self.network, Vec::new());
-        let mut repository = Repository { git, folder, prefix: None, safe, network, _turn: turn };
+        let (prefix, network_remote) = (None, false);
+        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, _turn: turn };
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
             let settings = repository.run(&["config", "--show-scope", "--null", "--list"])?;
             repository.safe = defused(&settings).ok_or(Error::UnsafeSettings)?;
+            repository.network_remote = names_network_remote(&settings);
             // Git writes this itself in a submodule. Elsewhere it moves the files to where the folder says.
             if parts(&settings).iter().any(|entry| entry.starts_with("core.worktree\n")) {
                 let own = root.ancestors().find(|folder| folder.join(".git").symlink_metadata().is_ok());
@@ -203,7 +207,8 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
     for &(key, value) in &theirs {
         let (section, rest) = key.split_once('.').unwrap_or((key, ""));
         let (part, name) = rest.rsplit_once('.').unwrap_or(("", rest));
-        if !lfs_safe(&format!("{key}={value}")) {
+        // git-lfs splits `git config -l` at the first `=` and at every line.
+        if key.contains('=') || value.split('\n').skip(1).any(|line| line.contains('=')) || !lfs_safe(&format!("{key}={value}")) {
             return refused(section, name);
         }
         let starts = match (section, name) {
@@ -226,6 +231,9 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
             ("fetch", "bundleuri") => return refused(section, name),
             // Who is asked for the pages, and so who can see the password.
             ("remote", "proxy" | "proxyauthmethod") => return refused(section, name),
+            // Rewrites an address after it was checked.
+            ("url", "insteadof" | "pushinsteadof") if !server_base(part) => return refused(section, name),
+            ("lfs", "storage") if network_path(value) => return refused(section, name),
             ("http", "postbuffer" | "version" | "lowspeedlimit" | "lowspeedtime") => false,
             ("http", "maxrequestbuffer" | "maxrequests") => false,
             ("http", "sslverify") => true,
@@ -246,7 +254,7 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
             continue;
         }
         // A name that is not UTF-8 arrives changed, so nothing would win over it.
-        if key.contains(['=', '\u{fffd}']) {
+        if key.contains('\u{fffd}') {
             return refused(section, name);
         }
         // An empty merge driver would keep one side only, silently.
@@ -280,12 +288,78 @@ fn lfs_safe(listing: &str) -> bool {
         let key = key.to_ascii_lowercase();
         let address = matches!(&*key, "lfs.url" | "lfs.pushurl")
             || key.starts_with("remote.") && (key.ends_with(".lfsurl") || key.ends_with(".lfspushurl"));
-        let server = match value.split_once("://") {
-            Some((scheme, _)) => PROTOCOLS.contains(&&*scheme.to_ascii_lowercase()),
-            // The short form of SSH, `user@server:path`.
-            None => value.contains('@') && download::clean(value).is_some_and(|clean| clean == value),
-        };
-        !(key.starts_with("include.") || key.starts_with("includeif.") || address && !server)
+        let protocol = key == "lfs.gitprotocol" && !PROTOCOLS.contains(&value);
+        !(key.starts_with("include.") || key.starts_with("includeif.") || protocol || address && !server(value))
+    })
+}
+
+fn server(address: &str) -> bool {
+    match address.split_once("://") {
+        Some((scheme, _)) => PROTOCOLS.contains(&&*scheme.to_ascii_lowercase()),
+        // The short form of SSH, `user@server:path`.
+        None => address.contains('@') && download::clean(address).is_some_and(|clean| clean == address),
+    }
+}
+
+/// The start of an address, so the path after `user@server:` may be empty.
+fn server_base(base: &str) -> bool {
+    let login = |login: &str| login.contains('@') && !login.starts_with('-') && !login.contains(['/', '\\']);
+    match base.split_once("://") {
+        Some(_) => server(base),
+        None => base.split_once(':').is_some_and(|(before, path)| login(before) && !path.starts_with(':')),
+    }
+}
+
+/// What `.lfsconfig`, which arrives with the versions, may say.
+fn lfsconfig_safe(listing: &str) -> bool {
+    lfs_safe(listing)
+        && listing.lines().all(|line| {
+            let key = line.split_once('=').map_or(line, |(key, _)| key).to_ascii_lowercase();
+            let Some(rest) = key.strip_prefix("remote.") else { return true };
+            // The name of a remote can be its address.
+            rest.rsplit_once('.').is_some_and(|(remote, name)| matches!(name, "lfsurl" | "lfspushurl") && !network_path(remote))
+        })
+}
+
+/// Windows contacts the computer named by such a path as soon as anything looks at it.
+// shortcut: mapped drives and links to network folders look local, ask the system if that matters.
+fn network_path(path: &str) -> bool {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    match path.strip_prefix("file://") {
+        Some(rest) => !rest.starts_with('/') || rest.starts_with("//") || rest.contains('%'),
+        None => {
+            let path = path.strip_prefix("file:").unwrap_or(&path);
+            // `/??/` is how Windows itself writes what starts with `//`.
+            path.starts_with("//") || path.starts_with("/??/")
+        }
+    }
+}
+
+/// An address that is a folder, on this computer or on the network.
+fn folder_path(address: &str) -> bool {
+    if let Some((scheme, _)) = address.split_once("://") {
+        return scheme.eq_ignore_ascii_case("file");
+    }
+    // Before a colon there is a server, unless it is a drive letter or part of a path.
+    address.split_once(':').is_none_or(|(before, _)| {
+        before.eq_ignore_ascii_case("file") || before.len() == 1 || before.contains(['/', '\\'])
+    })
+}
+
+/// Whether the folder's own settings give a network folder as the other side.
+fn names_network_remote(listing: &[u8]) -> bool {
+    parts(listing).as_chunks::<2>().0.iter().any(|[scope, entry]| {
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        let (section, rest) = key.split_once('.').unwrap_or((key, ""));
+        let (part, name) = rest.rsplit_once('.').unwrap_or(("", rest));
+        let other_side = matches!(
+            (section, name),
+            ("remote", "url" | "pushurl" | "pushdefault" | "lfsdefault" | "lfspushdefault")
+                | ("branch", "remote" | "pushremote")
+        );
+        // The name of a remote can be its address.
+        let named = section == "remote" && network_path(part);
+        matches!(scope.as_str(), "local" | "worktree") && (named || other_side && network_path(value))
     })
 }
 
@@ -341,37 +415,52 @@ impl Repository<'_> {
             "GIT_CONFIG_GLOBAL",
             self.folder.ancestors().map(|f| f.join("gitconfig")).find(|f| f.is_file()).unwrap_or("/dev/null".into()),
         );
+        if self.network_remote {
+            command.env("GIT_LFS_SKIP_SMUDGE", "1");
+        }
         command
     }
 
-    /// Every `.lfsconfig` git-lfs can read now: the file, then the index and the last version without it.
+    /// The `.lfsconfig` git-lfs reads now: the file, else the one in the index, else the last version's.
     fn check_lfs_here(&self) -> Result<(), Error> {
-        let up = "../".repeat(self.prefix.as_deref().unwrap_or_default().matches('/').count());
+        let up = self.up();
         let file = format!("{up}.lfsconfig");
         match self.folder.join(&file).symlink_metadata() {
             // It could lead to a file that nobody reads here.
             Ok(data) if data.is_symlink() => return Err(Error::UnsafeSettings),
-            Ok(data) if data.is_file() => self.check_lfs_config(&["--file", &file])?,
+            Ok(data) if data.is_file() => {
+                self.check_lfs_config(&["--file", &file])?;
+                return self.check_lfs_attributes(".lfsconfig", None);
+            }
             _ => {}
         }
         let index = ["-C", &up, "ls-files", "-z", "-s", "--", ".lfsconfig"];
         for args in [&index[..], &["ls-tree", "-z", "--full-tree", "HEAD"]] {
             let output = self.output(args, None)?;
             // Nothing to read before the first version, and git-lfs cannot read what Git cannot.
-            if output.status.success() {
-                self.check_lfs_listed(&output.stdout)?;
+            if output.status.success() && !output.stdout.is_empty() {
+                let listed = parts(&output.stdout);
+                self.check_lfs_listed(&output.stdout, None)?;
+                if listed.iter().any(|entry| entry.ends_with("\t.lfsconfig")) {
+                    break;
+                }
             }
         }
         Ok(())
     }
 
-    /// Before the files of a version reach the folder.
-    fn check_lfs_of(&self, id: &str) -> Result<(), Error> {
-        self.check_lfs_listed(&self.run(&["ls-tree", "-z", "--full-tree", id])?)
+    /// From the open folder to the top of the repository.
+    fn up(&self) -> String {
+        "../".repeat(self.prefix.as_deref().unwrap_or_default().matches('/').count())
     }
 
-    /// The lines of `ls-tree` or `ls-files -s`.
-    fn check_lfs_listed(&self, listing: &[u8]) -> Result<(), Error> {
+    /// Before the files of a version reach the folder.
+    fn check_lfs_of(&self, id: &str) -> Result<(), Error> {
+        self.check_lfs_listed(&self.run(&["ls-tree", "-z", "--full-tree", id])?, Some(id))
+    }
+
+    /// The lines of `ls-tree` or `ls-files -s`. With `version`, its files are about to be written.
+    fn check_lfs_listed(&self, listing: &[u8], version: Option<&str>) -> Result<(), Error> {
         for entry in parts(listing) {
             let Some((fields, name)) = entry.split_once('\t') else { continue };
             // Windows opens it whatever its capitals.
@@ -383,14 +472,33 @@ impl Repository<'_> {
                 return Err(Error::UnsafeSettings);
             };
             self.check_lfs_config(&["--blob", id])?;
+            if let Some(version) = version {
+                self.check_lfs_attributes(name, Some(version))?;
+                // Git can also write it following the attributes the folder has now.
+                self.check_lfs_attributes(name, None)?;
+            }
         }
         Ok(())
     }
 
     fn check_lfs_config(&self, source: &[&str]) -> Result<(), Error> {
         let output = self.output(&[&["config", "--list"], source].concat(), None)?;
-        // What Git cannot read, git-lfs cannot read either.
-        let safe = !output.status.success() || lfs_safe(&text(&output.stdout));
+        let safe = output.status.success() && lfsconfig_safe(&text(&output.stdout));
+        if safe { Ok(()) } else { Err(Error::UnsafeSettings) }
+    }
+
+    /// A filter, an encoding or `ident` would make the written file differ from the one checked in the version.
+    fn check_lfs_attributes(&self, name: &str, version: Option<&str>) -> Result<(), Error> {
+        let up = self.up();
+        let source = version.map(|id| format!("--source={id}"));
+        let mut args = vec!["-C", &up, "check-attr", "-z"];
+        args.extend(source.as_deref());
+        args.extend(["filter", "working-tree-encoding", "ident", "--", name]);
+        let output = self.output(&args, None)?;
+        // Path, attribute and value, three times. An empty value is left out, and so refused.
+        let found = parts(&output.stdout);
+        let none = |i: usize| matches!(found[i].as_str(), "unspecified" | "unset");
+        let safe = output.status.success() && found.len() == 9 && none(2) && none(5) && none(8);
         if safe { Ok(()) } else { Err(Error::UnsafeSettings) }
     }
 
@@ -715,6 +823,8 @@ impl Repository<'_> {
         if !unsaved.is_empty() {
             self.record(before, &unsaved)?;
         }
+        // What a failure below brings back.
+        self.check_lfs_of("HEAD")?;
         let result = self.bring_back(id).and_then(|()| {
             // The text goes back, the conversation about it stays.
             if !self.run(&["ls-tree", "--name-only", "HEAD", "--", comments::FOLDER])?.is_empty() {
@@ -1185,6 +1295,154 @@ mod tests {
         // The settings that come with a zip.
         project.git(&["config", "remote.origin.lfsurl", "file:///example.invalid/x"]);
         refused(&project, &project.root);
+    }
+
+    #[test]
+    fn refuses_settings_that_git_lfs_would_read_as_more_settings() {
+        for entry in ["user.a=b\nx", "user.name\nx\ny=z"] {
+            assert_eq!(defused(&listing(&[("local", entry)])), None, "{entry}");
+            assert_eq!(defused(&listing(&[("worktree", entry)])), None, "{entry}");
+            assert!(defused(&listing(&[("global", entry)])).is_some(), "{entry}");
+        }
+    }
+
+    #[test]
+    fn rewrites_addresses_only_towards_servers() {
+        let entry = |key: &str, value: &str| defused(&listing(&[("local", &format!("{key}\n{value}"))]));
+        for name in ["insteadof", "pushinsteadof"] {
+            for good in ["https://example.invalid/", "ssh://git@example.invalid/", "git@example.invalid:"] {
+                assert!(entry(&format!("url.{good}.{name}"), "x:").is_some(), "{good}");
+            }
+            for bad in ["//example.invalid/x/", "file:///example.invalid/", "../x/", "C:/x/", "x:"] {
+                assert_eq!(entry(&format!("url.{bad}.{name}"), "x:"), None, "{bad}");
+            }
+        }
+        for bad in ["//example.invalid/x", r"\\example.invalid\x", "file://example.invalid/x"] {
+            assert_eq!(entry("lfs.storage", bad), None, "{bad}");
+        }
+        assert!(entry("lfs.storage", "../x").is_some());
+    }
+
+    fn skips_downloads(project: &Project) -> bool {
+        let repository = project.open();
+        let command = repository.command(&[]);
+        command.get_envs().any(|(key, value)| key == "GIT_LFS_SKIP_SMUDGE" && value == Some("1".as_ref()))
+    }
+
+    #[test]
+    fn downloads_no_large_files_with_a_network_folder_as_the_other_side() {
+        for key in ["remote.origin.url", "remote.origin.pushurl", "branch.main.remote", "branch.main.pushremote", "remote.pushdefault"] {
+            for value in ["//example.invalid/x", r"\\example.invalid\x", "file://example.invalid/x"] {
+                let project = Project::started();
+                assert!(!skips_downloads(&project));
+                project.raw(&["config", key, value]);
+                assert!(skips_downloads(&project), "{key}={value}");
+            }
+        }
+        let project = Project::started();
+        project.raw(&["config", "remote.origin.url", &project.outside("x.git")]);
+        assert!(!skips_downloads(&project));
+    }
+
+    #[test]
+    fn refuses_a_file_of_large_file_settings_that_says_too_much() {
+        for bad in [
+            "[lfs\n",
+            "[remote \"origin\"]\nurl = https://example.invalid/a\n",
+            "[remote \"origin\"]\npushurl = https://example.invalid/a\n",
+            "[lfs]\ngitprotocol = file\n",
+        ] {
+            let project = Project::started();
+            project.write(".lfsconfig", bad);
+            assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings), "{bad}");
+        }
+        let project = Project::started();
+        for good in ["", "[lfs]\ngitprotocol = ssh\n[remote \"origin\"]\nlfsurl = https://example.invalid/a\n"] {
+            project.write(".lfsconfig", good);
+            project.open();
+        }
+    }
+
+    #[test]
+    fn refuses_a_file_of_large_file_settings_written_differently_from_its_version() {
+        for attribute in ["filter=x", "working-tree-encoding=UTF-16", "filter=", "ident"] {
+            let project = Project::started();
+            project.write(".lfsconfig", "[lfs]\nurl = https://example.invalid/a\n");
+            project.save("Server");
+            project.write(".gitattributes", &format!(".lfsconfig {attribute}\n"));
+            assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings), "{attribute}");
+
+            // Also when only a version to go back to says so.
+            project.raw(&["add", ".gitattributes"]);
+            project.raw(&["commit", "-q", "-m", "Attributo"]);
+            let marked = project.raw(&["rev-parse", "HEAD"]).trim_end().to_owned();
+            project.raw(&["rm", "-q", ".gitattributes"]);
+            project.raw(&["commit", "-q", "-m", "Senza"]);
+            assert_eq!(project.open().restore(&marked, "Torna", "-", None), Err(Error::UnsafeSettings), "{attribute}");
+        }
+    }
+
+    #[test]
+    fn a_corrected_file_of_large_file_settings_can_be_saved() {
+        let project = Project::started();
+        let first = project.id("Inizio");
+        project.write(".lfsconfig", "[lfs]\nurl = file:///example.invalid/x\n");
+        project.raw(&["add", ".lfsconfig"]);
+        project.raw(&["commit", "-q", "-m", "Indirizzo"]);
+        project.write(".lfsconfig", "[lfs]\nurl = https://example.invalid/a\n");
+        assert!(project.open().restore(&first, "Torna", "Corretto", None).unwrap().is_empty());
+        assert_eq!(project.messages()[..2], ["Torna", "Corretto"]);
+    }
+
+    #[test]
+    fn does_not_go_back_over_a_refused_last_version() {
+        let project = Project::started();
+        let first = project.id("Inizio");
+        project.write(".lfsconfig", "[lfs]\nurl = file:///example.invalid/x\n");
+        project.raw(&["add", ".lfsconfig"]);
+        project.raw(&["commit", "-q", "-m", "Indirizzo"]);
+        // The folder is right, the last version is not, and no new one would correct it.
+        project.raw(&["update-index", "--skip-worktree", ".lfsconfig"]);
+        project.write(".lfsconfig", "[lfs]\nurl = https://example.invalid/a\n");
+        let before = project.raw(&["rev-parse", "HEAD"]);
+        assert_eq!(project.open().restore(&first, "Torna", "-", None), Err(Error::UnsafeSettings));
+        assert_eq!(project.raw(&["rev-parse", "HEAD"]), before);
+    }
+
+    #[test]
+    fn does_not_write_an_older_file_of_large_file_settings_under_an_attribute_of_now() {
+        let project = Project::started();
+        project.write(".lfsconfig", "[lfs]\nurl = https://example.invalid/a\n");
+        project.save("Server");
+        let server = project.id("Server");
+        fs::remove_file(project.root.join(".lfsconfig")).unwrap();
+        project.write(".gitattributes", ".lfsconfig working-tree-encoding=UTF-16\n");
+        project.save("Attributo");
+        assert_eq!(project.open().restore(&server, "Torna", "-", None), Err(Error::UnsafeSettings));
+        assert_eq!(project.read(".lfsconfig"), None);
+    }
+
+    #[test]
+    fn checks_the_protocol_of_large_files_also_in_the_folder_settings() {
+        assert_eq!(defused(&listing(&[("local", "lfs.gitprotocol\nfile")])), None);
+        assert!(defused(&listing(&[("local", "lfs.gitprotocol\nssh")])).is_some());
+    }
+
+    #[test]
+    fn sees_a_remote_named_as_a_network_folder() {
+        let entry = listing(&[("local", "remote.//example.invalid/x.fetch\nx")]);
+        assert!(names_network_remote(&entry));
+        assert!(!lfsconfig_safe("remote.//example.invalid/x.lfsurl=https://example.invalid/a\n"));
+    }
+
+    #[test]
+    fn sees_the_other_way_to_write_a_network_path() {
+        assert!(network_path(r"\??\UNC\example.invalid\x"));
+    }
+
+    #[test]
+    fn accepts_a_value_that_ends_with_a_newline() {
+        assert!(defused(&listing(&[("local", "branch.main.description\nBozza\n")])).is_some());
     }
 
     #[test]
