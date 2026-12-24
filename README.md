@@ -54,6 +54,8 @@ L'interfaccia è in italiano e in inglese.
 | [Git](https://git-scm.com/) 2.38 o successivo | Versioni e sincronizzazione | Con Git 2.28 funzionano solo le versioni |
 | TeX Live, [MiKTeX](https://miktex.org/download) o [Tectonic](https://tectonic-typesetting.github.io/) | PDF | Tectonic viene usato solo se mancano gli altri due |
 
+Per i file grandi (git-lfs) in un progetto con un file `.lfsconfig` serve Git 2.40 o successivo.
+
 Con Tectonic, gli articoli che usano `biblatex` richiedono anche `biber`, da installare a parte.
 
 ## Avvio dal codice
