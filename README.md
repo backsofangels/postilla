@@ -32,6 +32,7 @@ Postilla è un prototipo, alla versione 0.1.0. Prima di usarlo conviene sapere c
 
 - Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
+- Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Funziona solo nella direzione dal testo al PDF, e dal preambolo il riquadro può evidenziare uno spazio vuoto.
 
 ### Versioni e collaborazione
 
@@ -93,6 +94,7 @@ src-tauri/src/
   search.rs             ricerca nel progetto
   symbols.rs            etichette e citazioni per i suggerimenti
   compile.rs            compilazione LaTeX
+  synctex.rs            dati SyncTeX: dalla riga del testo al punto del PDF
   versions.rs           versioni e confronti
   versions/             sincronizzazione e conflitti
   comments.rs           commenti
@@ -131,7 +133,6 @@ I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
 - Modifiche degli altri mostrate a margine
 - Varianti di un articolo
 - Accesso a GitHub e inviti dall'app
-- Passaggio dal testo al punto corrispondente del PDF, con SyncTeX
 
 Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).
 

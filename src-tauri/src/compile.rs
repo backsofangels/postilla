@@ -4,15 +4,17 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use flate2::read::GzDecoder;
 use serde::Serialize;
 
 use crate::project::{Error, relative, resolve, walk};
+use crate::synctex::{self, Place};
 use crate::tools::{Runner, plain, program, search_path};
 
 const MAX_PASSES: usize = 5;
@@ -23,6 +25,9 @@ const OUTPUT: &str = "postilla-output";
 /// Remembers what the bibliography was made from.
 const BIBLIOGRAPHY_KEY: &str = "bibliography.key";
 const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
+/// shortcut: a project can hold a `.synctex.gz` that unpacks without end, so only this much
+/// is read. Raise it if a real document ever has more SyncTeX data.
+const MAX_SYNCTEX_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 enum Engine {
@@ -193,7 +198,18 @@ pub struct Outcome {
 pub struct Compiler {
     turn: Mutex<()>,
     process: Runner,
-    pdf: Mutex<Option<PathBuf>>,
+    /// The last PDF written and the folder of its main file.
+    pdf: Mutex<Option<(PathBuf, PathBuf)>>,
+    /// What belongs to the PDF on screen: a later compilation changes the files, not this.
+    shown: Mutex<Shown>,
+}
+
+#[derive(Default)]
+struct Shown {
+    /// The folder of the main file, which SyncTeX names start from.
+    folder: PathBuf,
+    /// The compressed SyncTeX data, empty if there is none.
+    synctex: Vec<u8>,
 }
 
 /// Where a document is and where its build files go: never inside the user's project.
@@ -238,12 +254,26 @@ impl Compiler {
         }
         let (ok, missing_tool, log) = result?;
         let written = modified(&pdf).is_some_and(|now| Some(now) != before);
-        *self.pdf.lock().unwrap() = pdf.is_file().then_some(pdf);
+        *self.pdf.lock().unwrap() = pdf.is_file().then(|| (pdf, job.folder.clone()));
         Ok(Outcome { main: relative(root, &main)?, ok, pdf: written, missing_tool, log })
     }
 
     pub fn read_pdf(&self) -> Result<Vec<u8>, Error> {
-        Ok(fs::read(self.pdf.lock().unwrap().as_ref().ok_or(Error::Missing)?)?)
+        let (pdf, folder) = self.pdf.lock().unwrap().clone().ok_or(Error::Missing)?;
+        let bytes = fs::read(&pdf)?;
+        // Without SyncTeX data the PDF is shown all the same.
+        let synctex = fs::read(pdf.with_extension("synctex.gz")).unwrap_or_default();
+        *self.shown.lock().unwrap() = Shown { folder, synctex };
+        Ok(bytes)
+    }
+
+    /// Where line `line` of `path` is in the PDF that `read_pdf` gave last.
+    pub fn find_in_pdf(&self, root: &Path, path: &str, line: usize) -> Result<Option<Place>, Error> {
+        let file = resolve(root, path)?;
+        let shown = self.shown.lock().unwrap();
+        let data = BufReader::new(GzDecoder::new(shown.synctex.as_slice()).take(MAX_SYNCTEX_BYTES));
+        let is_file = |name: &str| shown.folder.join(name).canonicalize().is_ok_and(|found| found == file);
+        Ok(synctex::find(data, is_file, line))
     }
 
     pub fn stop(&self) {
@@ -275,7 +305,7 @@ impl Compiler {
             if miktex {
                 command.arg("--enable-installer");
             }
-            command.args(["-interaction=nonstopmode", "-file-line-error"]);
+            command.args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]);
             command.arg(format!("-jobname={OUTPUT}"));
             command.arg(joined("-output-directory=", &job.out)).arg(&job.name).current_dir(&job.folder);
             ok = match self.run(&mut command) {
@@ -345,7 +375,7 @@ impl Compiler {
         job: &Job,
     ) -> Result<(bool, Option<&'static str>, String), Error> {
         let mut command = Command::new(tectonic);
-        command.args(["-X", "compile", "--keep-logs", "--untrusted", "--outdir"]);
+        command.args(["-X", "compile", "--keep-logs", "--synctex", "--untrusted", "--outdir"]);
         command.arg(&job.out).arg(&job.name).current_dir(&job.folder);
         let output = self.run(&mut command)?;
         let messages = String::from_utf8_lossy(&output.stderr);
@@ -466,7 +496,48 @@ mod tests {
         Job { root, folder: plain(root), name: format!("{stem}.tex"), stem: stem.into(), out: plain(out) }
     }
 
-    /// These two need a real LaTeX: `cargo test -- --ignored`.
+    /// The page where the compiler's last PDF has that line.
+    fn page(compiler: &Compiler, job: &Job, pdf: &str, path: &str, line: usize) -> Option<usize> {
+        *compiler.pdf.lock().unwrap() = Some((job.out.join(pdf), job.folder.clone()));
+        compiler.read_pdf().unwrap();
+        compiler.find_in_pdf(job.root, path, line).unwrap().map(|place| {
+            // One column, not the whole body of the page.
+            assert!(place.width < 300.0, "{place:?}");
+            place.page
+        })
+    }
+
+    /// Two columns, a chapter on the same page and one on a new page, and a paragraph on two pages.
+    fn check_places(compiler: &Compiler, job: &Job, pdf: &str) {
+        let find = |path, line| page(compiler, job, pdf, path, line);
+        assert_eq!(find("main.tex", 1), Some(1));
+        assert_eq!(find("main.tex", 4), Some(1));
+        assert_eq!(find("capitoli/intro.tex", 1), Some(1));
+        assert_eq!(find("capitoli/intro.tex", 3), Some(1));
+        assert_eq!(find("capitoli/mio metodo è.tex", 1), Some(1));
+        assert_eq!(find("capitoli/metodo.tex", 1), Some(2));
+        assert_eq!(find("capitoli/metodo.tex", 2), Some(2));
+        assert_eq!(find("capitoli/metodo.tex", 4), Some(4));
+        assert_eq!(find("capitoli/non-incluso.tex", 1), None);
+        assert_eq!(find("biblio.bib", 1), None);
+    }
+
+    fn long_article() -> Vec<(&'static str, String)> {
+        let main = "\\documentclass[twocolumn]{article}\n% commento\n\\begin{document}\nPrima riga.\n\n\\input{capitoli/intro}\n\\input{capitoli/mio metodo è}\n\\include{capitoli/metodo}\n\\end{document}\n";
+        let paragraph = "parole di un paragrafo abbastanza lungo\n".repeat(3);
+        // Line 2 starts on page 2 and ends on page 3.
+        let long = format!("Metodo.\n{}\n\\clearpage\nFine.\n", "testo ".repeat(1600));
+        vec![
+            ("main.tex", main.into()),
+            ("capitoli/intro.tex", paragraph),
+            ("capitoli/mio metodo è.tex", "Nome con spazi e accenti.\n".into()),
+            ("capitoli/metodo.tex", long),
+            ("capitoli/non-incluso.tex", "Niente.\n".into()),
+            ("biblio.bib", String::new()),
+        ]
+    }
+
+    /// These need a real LaTeX: `cargo test -- --ignored`.
     #[test]
     #[ignore = "needs TeX Live or MiKTeX"]
     fn distribution_builds_an_article_without_touching_the_project() {
@@ -501,6 +572,69 @@ mod tests {
         let mut files = Vec::new();
         walk(&root, &mut |file| files.push(file.to_owned()));
         assert_eq!(files.len(), 3, "{files:?}");
+    }
+
+    #[test]
+    #[ignore = "needs TeX Live or MiKTeX"]
+    fn distribution_finds_a_line_in_the_pdf() {
+        let files = long_article();
+        let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
+        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
+        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let compiler = Compiler::default();
+        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        assert!(ok, "{log}");
+        check_places(&compiler, &job, "postilla-output.pdf");
+        // The same through `compile`, which remembers the folder of the main file by itself.
+        let compiler = Compiler::default();
+        compiler.compile(&root, "capitoli/metodo.tex", "", &temp.path().join("cache")).unwrap();
+        compiler.read_pdf().unwrap();
+        let place = compiler.find_in_pdf(&root, "capitoli/metodo.tex", 1).unwrap();
+        assert_eq!(place.map(|p| p.page), Some(2));
+        let mut found = Vec::new();
+        walk(&root, &mut |file| found.push(file.to_owned()));
+        assert_eq!(found.len(), files.len(), "{found:?}");
+    }
+
+    #[test]
+    #[ignore = "needs Tectonic"]
+    fn tectonic_finds_a_line_in_the_pdf() {
+        let files = long_article();
+        let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
+        let tectonic = search_path().iter().map(|f| program(f, "tectonic")).find(|p| p.is_file()).unwrap();
+        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let compiler = Compiler::default();
+        let (ok, _, log) = compiler.run_tectonic(&tectonic, &job).unwrap();
+        assert!(ok, "{log}");
+        check_places(&compiler, &job, "main.pdf");
+        let mut found = Vec::new();
+        walk(&root, &mut |file| found.push(file.to_owned()));
+        assert_eq!(found.len(), files.len(), "{found:?}");
+    }
+
+    #[test]
+    fn keeps_the_synctex_data_of_the_pdf_on_screen() {
+        let (_temp, root) = project(&[("main.tex", DOCUMENT), ("out/a.pdf", "uno")]);
+        let compiler = Compiler::default();
+        assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1), Ok(None));
+        assert_eq!(compiler.find_in_pdf(&root, "../fuori.tex", 1), Err(Error::Missing));
+        *compiler.pdf.lock().unwrap() = Some((root.join("out/a.pdf"), plain(&root)));
+        // No SyncTeX file, then an empty one and a cut one: the PDF is shown all the same.
+        for data in [None, Some(&b""[..]), Some(&b"\x1f\x8b\x08\x00"[..])] {
+            if let Some(data) = data {
+                fs::write(root.join("out/a.synctex.gz"), data).unwrap();
+            }
+            assert_eq!(compiler.read_pdf().unwrap(), b"uno");
+            assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1), Ok(None));
+        }
+        let text = "Input:1:./main.tex\nContent:\n{1\n(1,1:0,0:1,1,0\nx1,1:0,0\n)\n}1\n";
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
+        fs::write(root.join("out/a.synctex.gz"), zip.finish().unwrap()).unwrap();
+        compiler.read_pdf().unwrap();
+        // A later compilation removes the file: the copy of the PDF on screen remains.
+        fs::remove_file(root.join("out/a.synctex.gz")).unwrap();
+        assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1).unwrap().map(|p| p.page), Some(1));
     }
 
     #[test]

@@ -25,6 +25,8 @@
   "pdf.title": "Anteprima PDF",
   "pdf.page": "Pagina {n}",
   "pdf.compile": "Aggiorna il PDF",
+  "pdf.show": "Mostra nel PDF",
+  "pdf.notFound": "Questo punto del testo non compare nel PDF.",
   "pdf.stop": "Interrompi",
   "pdf.empty": "Qui comparirà il PDF del tuo articolo.",
   "pdf.running": "Preparo il PDF",

@@ -25,6 +25,8 @@
   "pdf.title": "PDF preview",
   "pdf.page": "Page {n}",
   "pdf.compile": "Update the PDF",
+  "pdf.show": "Show in PDF",
+  "pdf.notFound": "This part of the text does not appear in the PDF.",
   "pdf.stop": "Stop",
   "pdf.empty": "The PDF of your article will appear here.",
   "pdf.running": "Preparing the PDF",

@@ -27,7 +27,10 @@ interface Entry {
 
 const view = new EditorView({ parent: $("editor") });
 const openFolders = new Set<string>();
-const preview = new Preview((path, line) => openFile(path, line));
+const preview = new Preview(
+  (path, line) => openFile(path, line),
+  () => updateShowInPdf(),
+);
 /** Long enough not to compile in the middle of a word. */
 const COMPILE_DELAY = 1500;
 let current: Autosave | undefined;
@@ -80,6 +83,19 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   $("status").textContent = "";
   hideProblem();
   markCurrent($("files"));
+  updateShowInPdf();
+  preview.forget();
+}
+
+function updateShowInPdf() {
+  $("pdf-show").hidden = !current || !preview.hasPdf;
+}
+
+function showInPdf() {
+  if (!current || $("pdf-show").hidden || $("project").hidden || document.querySelector("dialog:modal")) return;
+  search.close();
+  view.focus();
+  preview.reveal(current.path, view.state.doc.lineAt(view.state.selection.main.head).number);
 }
 
 /** Compiles what is on disk, so it saves first. */
@@ -116,6 +132,8 @@ function closeFile() {
   $("hint").hidden = false;
   $("status").textContent = "";
   markCurrent($("files"));
+  updateShowInPdf();
+  preview.forget();
 }
 
 async function openFile(path: string, line?: number, from?: number, to?: number) {
@@ -435,6 +453,7 @@ for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]
 $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
 $("pdf-compile").onclick = compile;
+$("pdf-show").onclick = showInPdf;
 
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
@@ -453,7 +472,8 @@ window.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-    compile();
+    if (!event.shiftKey) compile();
+    else if (!event.repeat) showInPdf();
   }
 }, true); // Before the editor, where Ctrl+Enter adds a line.
 // Reloading the page (F5) would drop the text typed in the last second.

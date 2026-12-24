@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { explain, t } from "./i18n";
 import { PdfView } from "./pdf";
 import { findProblems, type Problem } from "./problems";
+import type { Place } from "./reveal";
 
 interface Outcome {
   main: string;
@@ -32,8 +33,14 @@ export class Preview {
   #done = Promise.resolve();
   /** Changes with the project, so that late results of the old one are ignored. */
   #project = 0;
+  /** The last request to show a line: only its answer counts. */
+  #request = 0;
+  #noteFrame = 0;
 
-  constructor(private openAt: (path: string, line: number) => void) {
+  constructor(
+    private openAt: (path: string, line: number) => void,
+    private shownChanged: () => void,
+  ) {
     $("pdf-stop").onclick = () => {
       this.#again = false;
       invoke("stop_compile");
@@ -43,6 +50,48 @@ export class Preview {
 
   get main() {
     return this.#main;
+  }
+
+  get hasPdf() {
+    return this.#shown !== "none";
+  }
+
+  /** The line asked about is no longer the one in view. */
+  forget() {
+    this.#request++;
+    this.#note("");
+  }
+
+  /** Brings the PDF to where `line` of `path` is printed. It does not compile. */
+  async reveal(path: string, line: number) {
+    if (this.#shown === "none") return;
+    const request = ++this.#request;
+    this.#note("");
+    this.#pdf.unmark();
+    try {
+      const place = await invoke<Place | null>("find_in_pdf", { path, line });
+      if (request !== this.#request || !this.hasPdf) return;
+      // The note is empty here, so it cannot move the pages after they are centred.
+      this.#note("");
+      if (place && this.#pdf.reveal(place)) this.#note(t("pdf.page", { n: String(place.page) }), true);
+      else this.#note(t("pdf.notFound"));
+    } catch (error) {
+      if (request === this.#request) this.#note(explain(error));
+    }
+  }
+
+  /** Written a frame later, so that the same sentence is announced again. */
+  #note(text: string, unseen = false) {
+    cancelAnimationFrame(this.#noteFrame);
+    const note = $("pdf-note");
+    note.textContent = "";
+    note.classList.toggle("clip", unseen);
+    if (text) this.#noteFrame = requestAnimationFrame(() => (note.textContent = text));
+  }
+
+  #show(shown: "none" | "partial" | "good") {
+    this.#shown = shown;
+    this.shownChanged();
   }
 
   /** Compiles only if `path` belongs to another document than the one in view, or that one is old. */
@@ -95,13 +144,15 @@ export class Preview {
     this.#again = false;
     if (this.#running) invoke("stop_compile");
     this.#main = "";
-    this.#shown = "none";
+    this.forget();
+    this.#show("none");
     this.#pdf.clear();
     this.#showEmpty();
   }
 
   async #run() {
     const project = this.#project;
+    this.#note("");
     this.#say(t("pdf.running"));
     $("pdf-stop").hidden = false;
     const long = setTimeout(() => {
@@ -122,7 +173,7 @@ export class Preview {
   async #showOutcome(outcome: Outcome, project: number) {
     if (outcome.main !== this.#main) {
       this.#main = outcome.main;
-      this.#shown = "none";
+      this.#show("none");
       this.#pdf.clear();
     }
     // While the user is halfway through a command, the last good PDF is more useful than a broken one.
@@ -132,7 +183,9 @@ export class Preview {
         const data = await invoke<ArrayBuffer>("read_pdf");
         if (project !== this.#project) return;
         await this.#pdf.show(data);
-        this.#shown = outcome.ok ? "good" : "partial";
+        // An answer still on its way was found in the old PDF.
+        this.#request++;
+        this.#show(outcome.ok ? "good" : "partial");
       } catch {
         unreadable = true;
       }
