@@ -157,6 +157,11 @@ impl Answer {
     }
 }
 
+/// A name from a server, as long as a name can be. Never for secrets nor addresses.
+fn short(text: String) -> String {
+    text.chars().take(255).collect()
+}
+
 /// For a part of an address.
 fn encode(text: &str) -> String {
     text.bytes().fold(String::new(), |all, byte| match byte {
@@ -232,7 +237,7 @@ impl Service {
     fn owner(&self, token: &str) -> Result<(String, Option<String>), Error> {
         let answer = self.ask("GET", &self.api("/user"), token, None)?;
         let name = answer.text(if self.kind == Kind::GitHub { "login" } else { "username" });
-        let name = name.filter(|name| answer.good() && is_token(name)).ok_or_else(|| answer.problem())?;
+        let name = name.filter(|name| answer.good() && is_token(name)).map(short).ok_or_else(|| answer.problem())?;
         Ok((name, answer.scopes))
     }
 
@@ -299,7 +304,7 @@ impl Service {
         };
         let body = form(&[("client_id", client), ("scope", scope)]);
         let answer = self.ask("POST", &format!("{}{path}", self.server), "", body)?;
-        let (Some(secret), Some(code)) = (answer.text("device_code"), answer.text("user_code")) else {
+        let (Some(secret), Some(code)) = (answer.text("device_code"), answer.text("user_code").map(short)) else {
             return Err(refused(&answer));
         };
         let seconds = |name: &str, usual| Duration::from_secs(answer.body[name].as_u64().unwrap_or(usual));
@@ -310,7 +315,11 @@ impl Service {
             secret,
             code,
             lasts: seconds("expires_in", 900).min(Duration::from_secs(3600)),
-            pause: seconds("interval", 5).min(Duration::from_secs(60)),
+            // A server cannot have the app ask without a break. The fake one of the tests answers at once.
+            pause: seconds("interval", 5).clamp(
+                Duration::from_secs(u64::from(!(LOCAL && self.server.starts_with("http://127.0.0.1:")))),
+                Duration::from_secs(60),
+            ),
         })
     }
 
@@ -387,7 +396,8 @@ impl Service {
             Kind::GitLab => (text("path_with_namespace")?, text("last_activity_at"), item["visibility"] == "private"),
         };
         let (name, address) = (text("name")?, self.address(&path)?);
-        Some(Listed { name, path, address, updated: updated.unwrap_or_default(), private })
+        let updated = short(updated.unwrap_or_default());
+        Some(Listed { name: short(name), path, address, updated, private })
     }
 
     /// Never the address the server gives: it could lead elsewhere.
@@ -492,7 +502,7 @@ impl Service {
         };
         let found = found.ok_or(Error::NoPerson)?;
         let user = found[login].as_str().filter(|user| user.eq_ignore_ascii_case(who)).ok_or(Error::Service)?;
-        let name = found["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
+        let name = found["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned).map(short);
         Ok(Person { user: Some(user.to_owned()), name, email: None, id: found["id"].as_u64().unwrap_or(0) })
     }
 

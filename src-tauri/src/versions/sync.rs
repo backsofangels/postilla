@@ -174,7 +174,9 @@ impl Repository<'_> {
         let none = format!("credential.{server}.helper=");
         let ours = format!("{none}{HELPER}");
         let verify = format!("http.{server}.sslVerify=true");
-        let mut command = self.online(&[&["-c", &none, "-c", &ours, "-c", &verify][..], args].concat())?;
+        // Only the hooks of a push are the user's to run: no other command that holds the token starts one.
+        let hooks: &[&str] = if args.contains(&"push") { &[] } else { &["-c", "core.hooksPath=/dev/null"] };
+        let mut command = self.online(&[&["-c", &none, "-c", &ours, "-c", &verify][..], hooks, args].concat())?;
         let protocol = server.split("://").next().unwrap_or_default();
         command
             .envs(more.iter().copied())

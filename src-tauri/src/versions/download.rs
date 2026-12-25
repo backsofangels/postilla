@@ -197,7 +197,7 @@ impl Repository<'_> {
         if self.has_versions()? {
             self.check_lfs_of("HEAD")?;
             self.refuse_lfs_elsewhere()?;
-            let output = self.stoppable(address, &[&["checkout", "-q", "-f"]])?;
+            let output = self.write_files(address, "HEAD", &["checkout", "-q", "-f"])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
             }
@@ -212,7 +212,7 @@ impl Repository<'_> {
             };
             self.check_lfs_of(line)?;
             self.refuse_lfs_elsewhere()?;
-            let output = self.stoppable(address, &[&["switch", "-q", "--track", line]])?;
+            let output = self.write_files(address, line, &["switch", "-q", "--track", line])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
             }
@@ -220,8 +220,21 @@ impl Repository<'_> {
 
         // A missing file would look like one the user deleted, and the first exchange would delete it for all.
         let args = ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-cr-at-eol", IGNORE_DIRTY, "HEAD"];
-        let output = self.stoppable(address, &[&args])?;
+        let output = self.tokenless(&args)?;
         if output.status.success() { Ok(()) } else { Err(refusal(&output)) }
+    }
+
+    /// Writes the files of `version`. The large ones arrive first: writing needs no token, and so has none.
+    fn write_files(&self, address: &str, version: &str, args: &[&str]) -> Result<Output, Error> {
+        // Without git-lfs this fails, and then nothing needs it. With it, what is missing stops the writing.
+        self.stoppable(address, &[&["lfs", "fetch", "origin", version]])?;
+        self.tokenless(args)
+    }
+
+    fn tokenless(&self, args: &[&str]) -> Result<Output, Error> {
+        let mut command = self.online(args)?;
+        command.envs([("GCM_INTERACTIVE", "never"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")]);
+        self.network.run(&mut command)
     }
 
     /// Whether there is nothing at all in the project at `address`.
