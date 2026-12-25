@@ -42,7 +42,7 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Suggerimenti per comandi, ambienti, etichette, file e citazioni. Le citazioni si trovano anche per autore o titolo.
 - Creazione, rinomina ed eliminazione dei file. Quelli eliminati vanno nel cestino del sistema.
 - Indice del documento, con il conteggio approssimativo delle parole.
-- Controllo ortografico in italiano e in inglese, solo su Windows, con i dizionari del sistema.
+- Controllo ortografico con i dizionari di Windows: ogni lingua funziona solo se il suo controllo è installato nelle impostazioni di Windows. Solo su Windows.
 
 ### PDF
 
