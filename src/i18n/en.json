@@ -268,5 +268,19 @@
   "tex.useXelatex": "Use XeLaTeX",
   "error.setup_read_only": "The choice was not saved: the file it goes in is read-only. Nothing changed. Make it writable, then try again.",
   "error.unsafe_settings": "This folder contains Git settings that Postilla does not accept for safety, so history, new comments and syncing are not available. You can still write and create the PDF. If the project is on a server, press \"Open another project\" and paste its address. Otherwise ask whoever helps you with the computer.",
-  "error.only_servers": "This project is shared through a folder or a connection that Postilla does not use for safety. Ask whoever manages it to put it on a server such as GitHub or GitLab."
+  "error.only_servers": "This project is shared through a folder or a connection that Postilla does not use for safety. Ask whoever manages it to put it on a server such as GitHub or GitLab.",
+  "pdf.download": "Download PDF",
+  "pdf.downloaded": "PDF saved as {file}",
+  "zoom.group": "PDF zoom",
+  "zoom.out": "Zoom out",
+  "zoom.in": "Zoom in",
+  "zoom.fit": "{n}%, fit to width",
+  "zoom.level": "Zoom {n}%",
+  "nav.label": "Files and outline",
+  "outline.title": "Document outline",
+  "outline.empty": "The document has no sections.",
+  "outline.untitled": "Untitled",
+  "outline.words": "Words in the document: about {n}",
+  "outline.unread": "Could not read: {files}",
+  "spelling.toggle": "Spell check"
 }

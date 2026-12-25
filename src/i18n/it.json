@@ -268,5 +268,19 @@
   "tex.useXelatex": "Usa XeLaTeX",
   "error.setup_read_only": "La scelta non è stata salvata: il file in cui va scritta è di sola lettura. Non è cambiato niente. Rendilo modificabile, poi riprova.",
   "error.unsafe_settings": "Questa cartella contiene impostazioni di Git che Postilla non accetta per sicurezza, quindi cronologia, commenti nuovi e sincronizzazione non sono disponibili. Puoi comunque scrivere e creare il PDF. Se il progetto è su un server, premi \"Apri un altro progetto\" e incolla il suo indirizzo. Altrimenti chiedi a chi ti aiuta con il computer.",
-  "error.only_servers": "Questo progetto è condiviso tramite una cartella o un collegamento che Postilla non usa per sicurezza. Chiedi a chi lo gestisce di metterlo su un server come GitHub o GitLab."
+  "error.only_servers": "Questo progetto è condiviso tramite una cartella o un collegamento che Postilla non usa per sicurezza. Chiedi a chi lo gestisce di metterlo su un server come GitHub o GitLab.",
+  "pdf.download": "Scarica PDF",
+  "pdf.downloaded": "PDF salvato come {file}",
+  "zoom.group": "Zoom del PDF",
+  "zoom.out": "Rimpicciolisci",
+  "zoom.in": "Ingrandisci",
+  "zoom.fit": "{n}%, adatta alla larghezza",
+  "zoom.level": "Zoom {n}%",
+  "nav.label": "File e indice",
+  "outline.title": "Indice del documento",
+  "outline.empty": "Il documento non ha sezioni.",
+  "outline.untitled": "Senza titolo",
+  "outline.words": "Parole nel documento: circa {n}",
+  "outline.unread": "Non è stato possibile leggere: {files}",
+  "spelling.toggle": "Controllo ortografico"
 }
