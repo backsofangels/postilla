@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::project::{Error, MAX_BYTES, read_bounded, relative, resolve, walk};
 use crate::synctex::{self, Place};
-use crate::tools::{Runner, plain, program, search_path};
+use crate::tools::{Runner, inside, plain, program, search_path};
 
 const LUALATEX_SETTING: &str = "lualatex";
 const MAX_PASSES: usize = 5;
@@ -68,17 +68,37 @@ fn is_miktex(folder: &Path) -> bool {
     ["miktex", "initexmf"].iter().all(|name| program(folder, name).is_file())
 }
 
-/// Also true through a link or junction, and when in doubt. `root` is canonical.
-fn inside(path: &Path, root: &Path) -> bool {
-    path.canonicalize().map_or(true, |path| path.starts_with(root))
-}
-
 /// The folder of MiKTeX that compiles. Nothing is started to find it, and nothing that is in the
 /// project or reached through a relative entry counts.
-fn find_miktex(folders: &[PathBuf], root: &Path) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
-    let outside = |folder: &Path| ["pdflatex", "miktex"].iter().all(|name| !inside(&program(folder, name), &root));
-    folders.iter().find(|folder| folder.is_absolute() && is_miktex(folder) && outside(folder)).cloned()
+fn find_miktex(folders: &[PathBuf], root: Option<&Path>) -> Option<PathBuf> {
+    let root = match root {
+        Some(root) => Some(root.canonicalize().ok()?),
+        None => None,
+    };
+    let usable = |folder: &&PathBuf| {
+        folder.is_absolute() && is_miktex(folder) && ["pdflatex", "miktex"].iter().all(|n| runnable(folder, n, root.as_deref()))
+    };
+    folders.iter().find(usable).cloned()
+}
+
+/// There, and not part of the project. `root` is canonical.
+fn runnable(folder: &Path, name: &str, root: Option<&Path>) -> bool {
+    let file = program(folder, name);
+    file.is_file() && root.is_none_or(|root| !inside(&file, root))
+}
+
+/// "ready", "other" for a LaTeX that is not MiKTeX, or "missing". Nothing is started.
+pub fn miktex_state(folders: &[PathBuf], root: Option<&Path>) -> &'static str {
+    if find_miktex(folders, root).is_some() {
+        return "ready";
+    }
+    // Apps started from the Finder do not have MacTeX on their PATH.
+    let mactex = cfg!(target_os = "macos").then(|| PathBuf::from("/Library/TeX/texbin"));
+    let root = root.and_then(|root| root.canonicalize().ok());
+    let other = folders.iter().chain(&mactex).any(|folder| {
+        folder.is_absolute() && !is_miktex(folder) && runnable(folder, "pdflatex", root.as_deref())
+    });
+    if other { "other" } else { "missing" }
 }
 
 /// Where MiKTeX looks for the programs it starts by name: its own folder first.
@@ -359,7 +379,7 @@ impl Compiler {
         let _turn = self.turn.lock().unwrap();
         self.process.start();
         let main = find_main(root, path, shown)?;
-        let bin = find_miktex(folders, root).ok_or(Error::NoEngine)?;
+        let bin = find_miktex(folders, Some(root)).ok_or(Error::NoEngine)?;
         let requested = requested_program(&source(&main));
         // LuaLaTeX lets a document run code. Compiling a project runs what it says, so before the
         // yes of the user nothing starts.
@@ -944,8 +964,14 @@ mod tests {
         let (other, real) = (installed.join("texlive"), installed.join("miktex"));
         let relative = PathBuf::from("tools");
         let folders = [relative.clone(), root.join("tools"), root.join("tools/../tools"), other.clone(), real.clone()];
-        assert_eq!(find_miktex(&folders, &root), Some(real.clone()));
-        assert_eq!(find_miktex(&folders[..4], &root), None);
+        assert_eq!(find_miktex(&folders, Some(&root)), Some(real.clone()));
+        assert_eq!(miktex_state(&folders, Some(&root)), "ready");
+        assert_eq!(miktex_state(&folders[..4], Some(&root)), "other");
+        assert_eq!(miktex_state(&folders[..3], Some(&root)), "missing");
+        assert_eq!(miktex_state(&[real.clone()], None), "ready");
+        assert_eq!(miktex_state(&[other.clone()], None), "other");
+        assert_eq!(miktex_state(&[], None), "missing");
+        assert_eq!(find_miktex(&folders[..4], Some(&root)), None);
         let path = child_path(&real, &folders, &root);
         let expected = if cfg!(windows) { vec![real.clone(), real] } else { vec![real.clone(), other, real] };
         assert_eq!(path, expected);
@@ -962,7 +988,7 @@ mod tests {
 
     fn job<'a>(root: &'a Path, out: &Path) -> Job<'a> {
         mirror_folders(root, out).unwrap();
-        let bin = find_miktex(&search_path(), root).expect("MiKTeX is not installed");
+        let bin = find_miktex(&search_path(), Some(root)).expect("MiKTeX is not installed");
         let path = env::join_paths(child_path(&bin, &search_path(), root)).unwrap();
         Job { root, bin, path, folder: plain(root), name: "main.tex".into(), out: plain(out) }
     }

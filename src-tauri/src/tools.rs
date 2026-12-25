@@ -7,23 +7,44 @@ use std::sync::Mutex;
 
 use crate::project::Error;
 
-/// macOS does not give apps the search path of the terminal.
-#[cfg(target_os = "macos")]
-const EXTRA_FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
-#[cfg(not(target_os = "macos"))]
-const EXTRA_FOLDERS: &[&str] = &[];
+/// Where the installers put Git and MiKTeX: an app already running does not see the new PATH.
+/// macOS does not give apps the search path of the terminal at all.
+fn extra_folders() -> Vec<PathBuf> {
+    let under = |variable: &str, folder: &str| env::var_os(variable).map(|base| PathBuf::from(base).join(folder));
+    if cfg!(windows) {
+        [
+            under("ProgramFiles", r"Git\cmd"),
+            under("LOCALAPPDATA", r"Programs\Git\cmd"),
+            under("LOCALAPPDATA", r"Programs\MiKTeX\miktex\bin\x64"),
+            under("ProgramFiles", r"MiKTeX\miktex\bin\x64"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    } else if cfg!(target_os = "macos") {
+        let fixed = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
+        fixed.into_iter().chain(under("HOME", "bin")).collect()
+    } else {
+        Vec::new()
+    }
+}
 
 /// Absolute folders only: a relative one could run a program found inside the project.
 pub fn search_path() -> Vec<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     env::split_paths(&path)
-        .chain(EXTRA_FOLDERS.iter().map(PathBuf::from))
+        .chain(extra_folders())
         .filter(|folder| folder.is_absolute())
         .collect()
 }
 
 pub fn program(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}{EXE_SUFFIX}"))
+}
+
+/// Also true through a link or junction, and when in doubt. `root` is canonical.
+pub fn inside(path: &Path, root: &Path) -> bool {
+    path.canonicalize().map_or(true, |path| path.starts_with(root))
 }
 
 /// Windows tools do not understand the `\\?\` form that `canonicalize` returns.
@@ -51,7 +72,8 @@ pub fn quiet(command: &mut Command) -> &mut Command {
     command
 }
 
-/// Opens a page in the user's browser. `page` must come from `services`: nothing else is checked here.
+/// Opens a page in the user's browser. `page` must be a constant or come from
+/// `services`: nothing else is checked here.
 pub fn browse(page: &str) -> Result<(), Error> {
     let command = if cfg!(windows) {
         &["rundll32", "url.dll,FileProtocolHandler"][..]
