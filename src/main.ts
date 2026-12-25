@@ -13,10 +13,12 @@ import { createState } from "./editor";
 import { Files, nameOf, up } from "./files";
 import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
+import { type Heading, type Outline, outline } from "./outline";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
 import { Setup } from "./setup";
 import { Shared } from "./shared";
+import { spelling, spellingOn, toggleSpelling } from "./spelling";
 import { Sync } from "./sync";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
@@ -42,6 +44,9 @@ let changedSinceCompile = false;
 let lastRequest = 0;
 let symbols: Symbols = NO_SYMBOLS;
 let commentCounts = new Map<string, number>();
+let outlineTimer: ReturnType<typeof setTimeout> | undefined;
+let outlineRequest = 0;
+let headings: Heading[] = [];
 
 const readFile = (path: string) => invoke<string>("read_file", { path });
 const writeFile = (path: string, text: string, expected: string) =>
@@ -88,7 +93,16 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   current = file;
   const mainFolder = () => up(preview.main || path);
   const latexOnly = suggestions(() => symbols, mainFolder);
-  view.setState(createState(path, text, (newText) => file.changed(newText), comments.extension(path), latexOnly));
+  const changed = (newText: () => string) => {
+    file.changed(newText);
+    scheduleOutline();
+  };
+  const extra = [
+    comments.extension(path),
+    spellable(path) ? spelling() : [],
+    EditorView.updateListener.of(({ selectionSet }) => selectionSet && markSection()),
+  ];
+  view.setState(createState(path, text, changed, extra, latexOnly));
   view.dispatch({ selection: { anchor: Math.min(cursor, view.state.doc.length) }, scrollIntoView: true });
   $("editor").hidden = false;
   $("hint").hidden = true;
@@ -97,11 +111,98 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   markCurrent($("files"));
   updateShowInPdf();
   updateOptions();
+  scheduleOutline();
   preview.forget();
 }
 
+const spellable = (path: string) => /\.(tex|ltx)$/i.test(path);
+
 function updateOptions() {
   $("pdf-options").hidden = !current || !symbols.documents.length;
+  $("spelling").hidden = !current || !spellable(current.path);
+  $("spelling").ariaPressed = String(spellingOn());
+}
+
+/** After the typing or the operation in progress. */
+function scheduleOutline() {
+  clearTimeout(outlineTimer);
+  // A reading already on its way is of the text before.
+  outlineRequest++;
+  outlineTimer = setTimeout(updateOutline, 300);
+}
+
+async function updateOutline() {
+  // Nothing may read the files while they are being replaced.
+  if (document.body.inert) return scheduleOutline();
+  const request = ++outlineRequest;
+  const path = current?.path ?? (preview.main || symbols.documents[0]);
+  if ($("project").hidden || !path || !symbols.documents.length) return hideOutline();
+  const main = await invoke<string>("main_file", { path, shown: preview.main }).catch(
+    // A file with no document of its own, such as a note.
+    () => preview.main || symbols.documents[0],
+  );
+  const result = await outline(main, symbols.files, async (file) =>
+    file === current?.path ? current.text : readFile(file),
+  );
+  if (request === outlineRequest) showOutline(result);
+}
+
+function hideOutline() {
+  $("outline").hidden = true;
+  $("outline-list").replaceChildren();
+  headings = [];
+}
+
+function showOutline({ headings: next, words, unread }: Outline) {
+  $("outline").hidden = false;
+  $("words").textContent = t("outline.words", { n: words.toLocaleString(language) });
+  $("outline-note").textContent = unread.length
+    ? t("outline.unread", { files: unread.join(", ") })
+    : next.length
+      ? ""
+      : t("outline.empty");
+  // Replacing an identical list would drop the click or the focus in progress.
+  if (JSON.stringify(next) !== JSON.stringify(headings)) {
+    headings = next;
+    const list = $("outline-list");
+    list.replaceChildren();
+    const parents: { level: number; list: HTMLElement }[] = [{ level: -1, list }];
+    for (const { level, title, path, line } of headings) {
+      while (parents[parents.length - 1].level >= level) parents.pop();
+      const item = document.createElement("li");
+      const button = element("button", title || t("outline.untitled"));
+      button.onclick = () => openFile(path, line);
+      const children = document.createElement("ul");
+      item.append(button, children);
+      parents[parents.length - 1].list.append(item);
+      parents.push({ level, list: children });
+    }
+    for (const empty of list.querySelectorAll("ul:empty")) empty.remove();
+  }
+  markSection();
+}
+
+/** The last section of the open file that starts before the cursor. */
+function markSection() {
+  const line = current ? view.state.doc.lineAt(view.state.selection.main.head).number : 0;
+  let here = -1;
+  headings.forEach((heading, i) => {
+    if (heading.path === current?.path && heading.line <= line) here = i;
+  });
+  $("outline-list")
+    .querySelectorAll("button")
+    .forEach((button, i) => {
+      if (i === here) button.setAttribute("aria-current", "location");
+      else button.removeAttribute("aria-current");
+    });
+}
+
+function focusOutline() {
+  const list = $("outline-list");
+  const target = list.querySelector<HTMLElement>("[aria-current]") ?? list.querySelector("button");
+  if (target) return target.focus();
+  $("outline-title").tabIndex = -1;
+  $("outline-title").focus();
 }
 
 function updateShowInPdf() {
@@ -133,6 +234,7 @@ async function compile() {
 async function loadSymbols() {
   symbols = await invoke<Symbols>("project_symbols").catch(() => symbols);
   updateOptions();
+  scheduleOutline();
 }
 
 /** The whole line, or a part of it. */
@@ -155,6 +257,7 @@ function closeFile() {
   markCurrent($("files"));
   updateShowInPdf();
   updateOptions();
+  scheduleOutline();
   preview.forget();
 }
 
@@ -280,6 +383,10 @@ function showProject(name: string) {
   search.close();
   comments.reset();
   symbols = NO_SYMBOLS;
+  // Nothing of the old project may arrive late.
+  clearTimeout(outlineTimer);
+  outlineRequest++;
+  hideOutline();
   $("project-name").textContent = name;
   $("start").hidden = true;
   $("project").hidden = false;
@@ -532,6 +639,10 @@ $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
 $("pdf-compile").onclick = compile;
 $("pdf-show").onclick = showInPdf;
+$("spelling").onclick = () => {
+  toggleSpelling(view);
+  updateOptions();
+};
 
 window.addEventListener("focus", refresh);
 window.addEventListener("keydown", (event) => {
@@ -544,6 +655,10 @@ window.addEventListener("keydown", (event) => {
     if ($("project").hidden || document.querySelector("dialog:modal")) return;
     if (event.shiftKey) search.open(selectedText());
     else if (current) openSearchPanel(view);
+  } else if (event.shiftKey && event.key.toLowerCase() === "o") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!$("project").hidden && !$("outline").hidden && !document.querySelector("dialog:modal")) focusOutline();
   } else if (event.key.toLowerCase() === "s") {
     event.preventDefault();
     current?.flush();
