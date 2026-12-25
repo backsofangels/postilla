@@ -1227,7 +1227,9 @@ label[for="theme-start"] {
   width: 12px;
 }
 
-#editor .cm-others .cm-gutterElement {
+#editor .cm-others span {
+  display: block;
+  height: 100%;
   border-left: 3px solid var(--change-line);
 }
 
@@ -1246,4 +1248,22 @@ nav button[data-others]::before {
   margin-right: 6px;
   background: var(--change-line);
   border-radius: 50%;
+}
+
+/* In a narrow window the comments go over the text instead of squeezing it. */
+@media (max-width: 1040px) {
+  .margin {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 200px;
+    z-index: 201;
+    background: none;
+    border: 0;
+    pointer-events: none;
+  }
+
+  .note {
+    pointer-events: auto;
+  }
 }

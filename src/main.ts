@@ -22,7 +22,7 @@ import { ProjectSearch } from "./search";
 import { Setup } from "./setup";
 import { Shared } from "./shared";
 import { spelling, spellingOn, toggleSpelling } from "./spelling";
-import { Sync } from "./sync";
+import { listed as shortList, Sync } from "./sync";
 import { startTheme, themed } from "./theme";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
@@ -597,7 +597,7 @@ const others: Others = new Others({
   file: () => current,
   blocked: () => document.body.inert,
   listed: (files) => {
-    $("others-files").textContent = files.length ? t("others.files", { files: files.join(", ") }) : "";
+    $("others-files").textContent = files.length ? t("others.files", { files: shortList(files) }) : "";
     $("others-seen").hidden = !files.length;
     markCurrent($("files"));
   },
