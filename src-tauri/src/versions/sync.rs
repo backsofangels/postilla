@@ -228,15 +228,22 @@ impl Repository<'_> {
         Ok(Shared { remote, branch, theirs, known })
     }
 
-    /// A folder that reads from one computer and, by its own settings, sends to another is refused.
+    /// A folder that reads from one computer and, by its own settings, sends to another, or without
+    /// encryption, is refused.
     fn check_push_host(&self, remote: &str) -> Result<(), Error> {
         let key = format!("remote.{remote}.pushurl");
         let listing = super::parts(&self.run(&["config", "--show-scope", "--null", "--list"])?);
         let own = listing.as_chunks::<2>().0.iter().any(|[scope, entry]| {
-            matches!(scope.as_str(), "local" | "worktree") && entry.split_once('\n').is_some_and(|(name, _)| name == key)
+            matches!(scope.as_str(), "local" | "worktree") && entry.split_once('\n').is_some_and(|(name, _)| name == key || name.starts_with("url."))
         });
         let (fetch, push) = self.addresses(remote)?;
-        let elsewhere = push.iter().any(|to| fetch.iter().any(|from| super::host(from) != super::host(to)));
+        let scheme = |address: &str, scheme: &str| address.to_ascii_lowercase().starts_with(scheme);
+        // An address in place of a name has nothing to compare: the settings could still rewrite it.
+        let elsewhere = fetch.is_empty() || push.is_empty() || push.iter().any(|to| {
+            fetch.iter().any(|from| {
+                super::host(from) != super::host(to) || (scheme(from, "https://") && scheme(to, "http://"))
+            })
+        });
         if own && elsewhere { Err(Error::UnsafeSettings) } else { Ok(()) }
     }
 
@@ -620,6 +627,22 @@ pub(super) mod tests {
         let (anna, _marco) = pair();
         anna.git(&["config", "remote.origin.pushurl", "https://other.invalid/a"]);
         assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings));
+
+        let refused = |settings: &[[&str; 2]]| {
+            let (anna, _marco) = pair();
+            anna.git(&["config", "remote.origin.url", "https://one.invalid/a"]);
+            for [key, value] in settings {
+                anna.git(&["config", key, value]);
+            }
+            assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings), "{settings:?}");
+        };
+        refused(&[["url.https://other.invalid/.pushInsteadOf", "https://one.invalid/"]]);
+        refused(&[["remote.origin.pushurl", "http://one.invalid/a"]]);
+        refused(&[["url.http://one.invalid/.pushInsteadOf", "https://one.invalid/"]]);
+        refused(&[
+            ["branch.main.remote", "https://one.invalid/a"],
+            ["url.https://other.invalid/.insteadOf", "https://one.invalid/"],
+        ]);
     }
 
     #[test]
