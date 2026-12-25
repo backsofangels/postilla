@@ -21,7 +21,14 @@
       <div class="choice">
         <button class="primary" data-open-folder data-t="folder.open"></button>
         <button data-open-shared data-t="shared.open"></button>
+        <button data-new-project data-t="project.new"></button>
       </div>
+      <label for="theme-start" data-t="theme.label"></label>
+      <select id="theme-start">
+        <option value="system" data-t="theme.system"></option>
+        <option value="light" data-t="theme.light"></option>
+        <option value="dark" data-t="theme.dark"></option>
+      </select>
     </main>
 
     <div id="project" hidden>
@@ -43,15 +50,25 @@
           <button id="open-search" data-t="search.open" title="Ctrl+Shift+F"></button>
           <button id="resolved" aria-pressed="false" hidden></button>
           <button id="spelling" data-t="spelling.toggle" aria-pressed="true" hidden></button>
+          <button id="open-palette" data-t="palette.open" hidden></button>
+          <button id="others-seen" data-t="others.seen" hidden></button>
         </div>
         <ul id="files"></ul>
         <p id="comments-unread"></p>
+        <p id="others-files"></p>
+        <p id="others-here" role="status"></p>
         <div id="outline" hidden>
           <h2 id="outline-title" data-t="outline.title"></h2>
           <p id="words"></p>
           <p id="outline-note"></p>
           <ul id="outline-list" aria-labelledby="outline-title"></ul>
         </div>
+        <label for="theme" data-t="theme.label"></label>
+        <select id="theme">
+          <option value="system" data-t="theme.system"></option>
+          <option value="light" data-t="theme.light"></option>
+          <option value="dark" data-t="theme.dark"></option>
+        </select>
       </nav>
       <main>
         <p id="hint" data-t="editor.hint"></p>
@@ -269,6 +286,10 @@
           <span data-t="shared.already"></span>
           <button data-open-folder data-t="folder.open"></button>
         </div>
+        <div class="already">
+          <span data-t="project.orNew"></span>
+          <button data-new-project data-t="project.new"></button>
+        </div>
       </div>
       <p id="shared-status" role="status"></p>
       <div id="shared-running" hidden>
@@ -276,6 +297,58 @@
         <p id="shared-sign-in" data-t="shared.signIn"></p>
         <button id="shared-stop" data-t="sync.stop" aria-describedby="shared-status shared-sign-in"></button>
       </div>
+    </dialog>
+
+    <dialog id="new-project" class="panel" aria-labelledby="new-project-title">
+      <div class="heading">
+        <h2 id="new-project-title" data-t="project.new"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="new-project-form">
+        <fieldset id="new-project-template">
+          <legend data-t="project.template"></legend>
+          <label class="check"><input type="radio" name="template" value="article" checked /><span data-t="template.article"></span></label>
+          <label class="check"><input type="radio" name="template" value="thesis" /><span data-t="template.thesis"></span></label>
+          <label class="check"><input type="radio" name="template" value="report" /><span data-t="template.report"></span></label>
+          <label class="check"><input type="radio" name="template" value="letter" /><span data-t="template.letter"></span></label>
+        </fieldset>
+        <label for="new-project-language" data-t="project.language"></label>
+        <select id="new-project-language">
+          <option value="it" data-t="language.it"></option>
+          <option value="en" data-t="language.en"></option>
+        </select>
+        <label for="new-project-name" data-t="shared.name"></label>
+        <input id="new-project-name" autocomplete="off" spellcheck="false" aria-describedby="new-project-problem" />
+        <div class="heading">
+          <div>
+            <h3 id="new-project-where" data-t="files.where"></h3>
+            <p id="new-project-folder"></p>
+          </div>
+          <button id="new-project-choose" type="button" data-t="shared.choose" aria-labelledby="new-project-choose new-project-where" aria-describedby="new-project-folder"></button>
+        </div>
+        <p id="new-project-problem" role="alert"></p>
+        <button id="new-project-confirm" class="primary" data-t="project.confirm"></button>
+      </form>
+    </dialog>
+
+    <dialog id="palette" class="panel" aria-labelledby="palette-title">
+      <div class="heading">
+        <h2 id="palette-title" data-t="palette.open"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <label for="palette-filter" data-t="palette.filter"></label>
+      <input id="palette-filter" autocomplete="off" spellcheck="false" />
+      <label for="palette-groups" data-t="palette.group"></label>
+      <select id="palette-groups">
+        <option value="greek" data-t="palette.greek"></option>
+        <option value="operators" data-t="palette.operators"></option>
+        <option value="relations" data-t="palette.relations"></option>
+        <option value="arrows" data-t="palette.arrows"></option>
+        <option value="sets" data-t="palette.sets"></option>
+        <option value="structures" data-t="palette.structures"></option>
+      </select>
+      <div id="palette-grid"></div>
+      <p id="palette-note" role="status"></p>
     </dialog>
 
     <dialog id="author" class="panel" aria-labelledby="author-title">
