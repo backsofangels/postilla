@@ -6,11 +6,20 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{Repository, check_id, parts, text};
+use super::{MAX_TEXT, Repository, check_id, parts, text};
 use crate::comments;
 use crate::project::{Error, relative, resolve};
 
 const SEEN: &str = "refs/postilla/seen";
+// shortcut: what is older or beyond these is not marked, raise them if a real project reaches them.
+const MAX_VERSIONS: &str = "--max-count=1000";
+const MAX_MERGES: usize = 50;
+const MAX_PLACES: usize = 500;
+const MAX_AUTHOR: usize = 100;
+
+fn short(author: &str) -> String {
+    author.chars().take(MAX_AUTHOR).collect()
+}
 
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Others {
@@ -38,7 +47,8 @@ struct Commit {
 impl Repository<'_> {
     /// The reference, if it still leads to a version before the current one.
     fn seen(&self) -> Result<Option<String>, Error> {
-        if !self.has_versions()? {
+        // A symbolic one was not written here.
+        if !self.has_versions()? || self.succeeds(&["symbolic-ref", "-q", SEEN])? {
             return Ok(None);
         }
         let commit = format!("{SEEN}^{{commit}}");
@@ -77,7 +87,7 @@ impl Repository<'_> {
         // No path in Git starts with `/`, so a file name cannot pass for the line about a version.
         let format = "--format=/%H%n%ae%n%an%n%aI%n%P";
         let range = format!("{seen}..HEAD");
-        let log = ["log", "-z", "--no-show-signature", "--no-renames", "--name-only", "--relative", format, &range];
+        let log = ["log", MAX_VERSIONS, "-z", "--no-show-signature", "--no-renames", "--name-only", "--relative", format, &range];
         let mut commits = HashMap::new();
         let mut theirs = false;
         for part in parts(&self.run(&log)?) {
@@ -88,7 +98,7 @@ impl Repository<'_> {
                 let (id, email, author, date) = (field(), field(), field(), field());
                 let parents = field().split_whitespace().count();
                 theirs = Some(&email) != me.as_ref();
-                commits.insert(id, Commit { email, author, date, parents });
+                commits.insert(id, Commit { email, author: short(&author), date, parents });
             } else if theirs && !part.is_empty() && !comments::is_message(part) {
                 others.files.push(part.to_owned());
             }
@@ -98,8 +108,16 @@ impl Repository<'_> {
         if let Some(path) = path {
             let path = relative(root, &resolve(root, path)?)?;
             // A file that is in no version yet has nothing of anyone else.
-            if self.succeeds(&["cat-file", "-e", &format!("HEAD:./{path}")])? {
-                others.places = self.places(&seen, &path, me.as_deref(), &commits)?;
+            let size = self.output(&["cat-file", "-s", &format!("HEAD:./{path}")], None)?;
+            let small = size.status.success()
+                && text(&size.stdout).trim().parse::<u64>().is_ok_and(|size| size <= MAX_TEXT)
+                && root.join(&path).metadata().is_ok_and(|data| data.len() <= MAX_TEXT);
+            if small {
+                // The list of files stands also when Git cannot say which lines.
+                others.places = self.places(&seen, &path, me.as_deref(), &commits).unwrap_or_else(|error| {
+                    eprintln!("changes by others: {error:?}");
+                    Vec::new()
+                });
             }
         }
         Ok(others)
@@ -139,7 +157,7 @@ impl Repository<'_> {
                 Some((commit.author.clone(), commit.date.clone()))
             } else if commit.parents == 2 {
                 // The user's own union of two texts: both changed here.
-                if !merged.contains_key(&id) {
+                if !merged.contains_key(&id) && merged.len() < MAX_MERGES {
                     let other = self.other_side(&id, path, me)?;
                     merged.insert(id.clone(), other);
                 }
@@ -149,6 +167,9 @@ impl Repository<'_> {
             };
             if let Some((author, date)) = who {
                 places.push(Place { from, to: from + count.saturating_sub(1), author, date });
+                if places.len() >= MAX_PLACES {
+                    break;
+                }
             }
         }
         places.sort_by_key(|place| place.from);
@@ -158,11 +179,11 @@ impl Repository<'_> {
     /// Who else last changed the file on the side that a merge brought in, and when.
     fn other_side(&self, merge: &str, path: &str, me: Option<&str>) -> Result<Option<(String, String)>, Error> {
         let range = format!("{merge}^1..{merge}^2");
-        let args = ["log", "-z", "--no-show-signature", "--format=%ae%n%an%n%aI", &range, "--", path];
+        let args = ["log", MAX_VERSIONS, "-z", "--no-show-signature", "--format=%ae%n%an%n%aI", &range, "--", path];
         Ok(parts(&self.run(&args)?).iter().find_map(|version| {
             let mut fields = version.split('\n');
             let email = fields.next()?;
-            let found = (fields.next()?.to_owned(), fields.next()?.to_owned());
+            let found = (short(fields.next()?), fields.next()?.to_owned());
             (Some(email) != me).then_some(found)
         }))
     }
@@ -173,6 +194,7 @@ mod tests {
     use super::super::sync::tests::{pair, sync};
     use super::super::tests::Project;
     use super::*;
+    use std::time::Duration;
 
     const TEXT: &str = "Primo.\n\nSecondo.\n\nLa casa è rossa. Il tetto è grande.\n\nQuarto.\n";
 
@@ -267,6 +289,51 @@ mod tests {
         sync(&marco);
         let shared = marco.git(&["ls-remote", "origin"]);
         assert!(shared.contains("refs/heads/main") && !shared.contains("postilla"), "{shared}");
+    }
+
+    #[test]
+    fn a_symbolic_reference_is_absent_and_gets_replaced() {
+        let (anna, marco) = both();
+        marco.git(&["update-ref", "refs/heads/vecchio", "HEAD"]);
+        change(&anna, "Primo.", "Primo di Anna.");
+        sync(&anna);
+        sync(&marco);
+        marco.git(&["symbolic-ref", SEEN, "refs/heads/vecchio"]);
+        assert_eq!(others(&marco), Others::default());
+        change(&anna, "Quarto.", "Quarto di Anna.");
+        sync(&anna);
+        sync(&marco);
+        assert_eq!(marks(&marco), [(7, 7, "anna".to_owned())]);
+        let refs = marco.git(&["for-each-ref", "--format=%(refname)%(symref)", SEEN]);
+        assert_eq!(refs.trim_end(), SEEN);
+    }
+
+    #[test]
+    fn lists_the_files_without_places_when_too_big_or_blame_fails() {
+        let (anna, marco) = both();
+        anna.write("capitoli/metodo.tex", "Metodo.\n");
+        change(&anna, "Primo.", "Primo di Anna.");
+        sync(&anna);
+        sync(&marco);
+        // A folder is in the version, and Git cannot blame it.
+        let got = marco.open().others(&marco.root, Some("capitoli")).unwrap();
+        assert_eq!((got.files.len(), got.places.len()), (2, 0));
+        let text = marco.read("main.tex").unwrap();
+        marco.write("main.tex", &(text + &"a\n".repeat(MAX_TEXT as usize / 2 + 1)));
+        let got = others(&marco);
+        assert_eq!((got.files.len(), got.places.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_search_ends_at_its_limit_and_the_next_one_works() {
+        let (_anna, marco) = both();
+        let slow = |git: &Repository| {
+            std::thread::sleep(Duration::from_millis(300));
+            git.others(&marco.root, None)
+        };
+        assert_eq!(marco.versions.search(&marco.root, Duration::ZERO, slow), Err(Error::Stopped));
+        let next = marco.versions.search(&marco.root, Duration::from_secs(60), |git| git.others(&marco.root, None));
+        assert_eq!(next, Ok(Others::default()));
     }
 
     #[test]

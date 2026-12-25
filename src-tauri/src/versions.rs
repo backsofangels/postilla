@@ -13,7 +13,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, mpsc};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -42,11 +43,16 @@ const IGNORE_DIRTY: &str = "--ignore-submodules=dirty";
 /// two words. In the C locale accented letters belong to words.
 const WORD: &str = r"[ \t]*(\\[a-zA-Z]+|[^[:space:][:punct:]]+|[[:punct:]])";
 
-/// One Git operation at a time. Only the exchanges with other computers can be stopped.
+/// One Git operation at a time. Only the exchanges with other computers and the searches can be stopped.
 #[derive(Default)]
 pub struct Versions {
     turn: Mutex<()>,
     network: Runner,
+    /// Its own, so that a time limit never stops a synchronisation.
+    search: Runner,
+    /// How many times a folder was opened.
+    #[cfg(test)]
+    pub(crate) opened: std::sync::atomic::AtomicUsize,
     /// Tests use hooks to make Git fail or to act in the middle of an operation.
     #[cfg(test)]
     run_hooks: std::sync::atomic::AtomicBool,
@@ -62,6 +68,8 @@ pub struct Repository<'a> {
     /// The folder names a network folder as the other side: git-lfs must not reach for it.
     network_remote: bool,
     network: &'a Runner,
+    /// Set while every command has to be one that can be stopped.
+    search: Option<&'a Runner>,
     _turn: MutexGuard<'a, ()>,
 }
 
@@ -128,16 +136,49 @@ pub struct Comparison {
 impl Versions {
     pub fn stop(&self) {
         self.network.stop();
+        self.search.stop();
+    }
+
+    /// Opens the folder and reads from it, all within `limit`: the others are waiting for their turn.
+    pub fn search<T>(
+        &self,
+        root: &Path,
+        limit: Duration,
+        work: impl FnOnce(&Repository) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let turn = self.turn.lock().unwrap();
+        self.search.start();
+        std::thread::scope(|scope| {
+            let (done, wait) = mpsc::channel::<()>();
+            scope.spawn(move || {
+                if wait.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    self.search.stop();
+                }
+            });
+            let result = self.open_in(root, turn, Some(&self.search)).and_then(|repository| work(&repository));
+            drop(done);
+            result
+        })
     }
 
     /// `root` must be canonical.
     pub fn open(&self, root: &Path) -> Result<Repository<'_>, Error> {
-        let turn = self.turn.lock().unwrap();
+        self.open_in(root, self.turn.lock().unwrap(), None)
+    }
+
+    fn open_in<'a>(
+        &'a self,
+        root: &Path,
+        turn: MutexGuard<'a, ()>,
+        search: Option<&'a Runner>,
+    ) -> Result<Repository<'a>, Error> {
+        #[cfg(test)]
+        self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let git =
             search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
         let (folder, network, safe) = (plain(root), &self.network, Vec::new());
         let (prefix, network_remote) = (None, false);
-        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, _turn: turn };
+        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, _turn: turn };
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
@@ -512,7 +553,11 @@ impl Repository<'_> {
     }
 
     fn output(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, Error> {
-        Self::finish(self.command(args), input)
+        let mut command = self.command(args);
+        match self.search {
+            Some(runner) if input.is_none() => runner.run(&mut command),
+            _ => Self::finish(command, input),
+        }
     }
 
     fn finish(mut command: Command, input: Option<&[u8]>) -> Result<Output, Error> {
