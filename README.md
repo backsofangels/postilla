@@ -177,7 +177,6 @@ A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue 
 
 ## Prossimi passi
 
-- Modifiche degli altri mostrate a margine
 - Varianti di un articolo
 - Accesso dal browser, con la registrazione di Postilla presso GitHub e GitLab
 
