@@ -26,6 +26,8 @@ interface Project {
   view: () => EditorView;
   /** The open file, and whether what is on screen is also on disk. */
   file: () => { path: string; clean: boolean } | undefined;
+  /** While true, the files are being replaced and nothing may read them. */
+  blocked: () => boolean;
   /** The files changed by others. */
   listed: (files: string[]) => void;
   /** What to say about the line of the cursor. */
@@ -131,7 +133,7 @@ export class Others {
     };
     const file = this.project.file();
     // The places are lines of the file on disk.
-    if (file && !file.clean) return later();
+    if (this.project.blocked() || (file && !file.clean)) return later();
     const { doc } = this.project.view().state;
     let found: Changes;
     try {

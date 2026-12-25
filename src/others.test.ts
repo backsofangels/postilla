@@ -19,10 +19,17 @@ function setup() {
   };
   const file = { path: "main.tex", clean: true };
   const listed = vi.fn();
-  const others = new Others({ view: () => view as unknown as EditorView, file: () => file, listed, here: () => {} });
+  const blocked = vi.fn(() => false);
+  const others = new Others({
+    view: () => view as unknown as EditorView,
+    file: () => file,
+    blocked,
+    listed,
+    here: () => {},
+  });
   const lines = () =>
     [1, 2, 3, 4].filter((n) => n <= view.state.doc.lines && titleAt(view.state.doc, view.state.field(marks), view.state.doc.line(n).from));
-  return { view, file, others, listed, lines };
+  return { view, file, others, listed, lines, blocked };
 }
 
 test("keeps inside the document the lines it is told", () => {
@@ -67,4 +74,14 @@ test("drops the answer of a project that is gone, and waits for the text to be s
   await others.refresh();
   expect(invoke).not.toHaveBeenCalled();
   others.reset();
+});
+
+test("reads nothing while the files are being replaced", async () => {
+  const { others, blocked } = setup();
+  vi.mocked(invoke).mockClear().mockResolvedValue({ files: [], places: [] });
+  blocked.mockReturnValueOnce(true);
+  await others.refresh();
+  expect(invoke).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(invoke).toHaveBeenCalledOnce();
 });

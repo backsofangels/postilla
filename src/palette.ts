@@ -30,16 +30,19 @@ export const GROUPS: Record<string, MathSymbol[]> = {
     \\psi ψ \\omega ω \\Gamma Γ \\Delta Δ \\Theta Θ \\Lambda Λ \\Xi Ξ \\Pi Π \\Sigma Σ \\Upsilon Υ \\Phi Φ \\Psi Ψ \\Omega Ω`),
   operators: [
     ...pairs(`\\pm ± \\mp ∓ \\times × \\div ÷ \\cdot ⋅ \\ast ∗ \\star ⋆ \\circ ∘ \\oplus ⊕ \\otimes ⊗ \\sum ∑ \\prod ∏
-      \\int ∫ \\iint ∬ \\oint ∮ \\partial ∂ \\nabla ∇ \\infty ∞`),
-    ...pairs(`\\iiint ∭`, "amsmath"),
+      \\int ∫ \\oint ∮ \\partial ∂ \\nabla ∇ \\infty ∞`),
+    ...pairs(`\\iint ∬ \\iiint ∭`, "amsmath"),
   ],
   relations: [
     ...pairs(`\\leq ≤ \\geq ≥ \\neq ≠ \\approx ≈ \\equiv ≡ \\sim ∼ \\simeq ≃ \\cong ≅ \\propto ∝ \\ll ≪ \\gg ≫ \\mid ∣
       \\parallel ∥ \\perp ⊥`),
     ...pairs(`\\leqslant ⩽ \\geqslant ⩾ \\lesssim ≲ \\gtrsim ≳ \\triangleq ≜`, "amssymb"),
   ],
-  arrows: pairs(`\\to → \\leftarrow ← \\leftrightarrow ↔ \\Rightarrow ⇒ \\Leftarrow ⇐ \\Leftrightarrow ⇔ \\implies ⟹ \\iff ⟺
+  arrows: [
+    ...pairs(`\\to → \\leftarrow ← \\leftrightarrow ↔ \\Rightarrow ⇒ \\Leftarrow ⇐ \\Leftrightarrow ⇔ \\iff ⟺
     \\mapsto ↦ \\longrightarrow ⟶ \\uparrow ↑ \\downarrow ↓`),
+    ...pairs(`\\implies ⟹`, "amsmath"),
+  ],
   sets: [
     ...pairs(`\\in ∈ \\notin ∉ \\subset ⊂ \\subseteq ⊆ \\supset ⊃ \\supseteq ⊇ \\cup ∪ \\cap ∩ \\setminus ∖ \\emptyset ∅
       \\forall ∀ \\exists ∃ \\neg ¬ \\land ∧ \\lor ∨`),
@@ -90,7 +93,9 @@ export function insertion(state: EditorState, symbol: string): TransactionSpec {
     from = to = from - 1;
     wrap = false;
   }
-  const selected = state.sliceDoc(from, to);
+  let selected = state.sliceDoc(from, to);
+  // A formula selected with its `$` must not get a second pair.
+  if (wrap) selected = selected.replace(/^\$([^$]+)\$$/, "$1");
   const slot = symbol.indexOf("|");
   let body = slot < 0 ? symbol : symbol.slice(0, slot) + selected + symbol.slice(slot + 1);
   if (!wrap && /\\[a-zA-Z]+$/.test(body)) body += " ";
@@ -124,7 +129,12 @@ export class Palette {
   #grid = $("palette-grid");
 
   constructor(private project: Project) {
-    this.#filter.oninput = this.#group.onchange = () => this.#show();
+    this.#filter.oninput = () => this.#show();
+    this.#group.onchange = () => {
+      // With a filter the group would not count.
+      this.#filter.value = "";
+      this.#show();
+    };
     this.#grid.role = "group";
     this.#grid.setAttribute("aria-labelledby", "palette-title");
     this.#grid.onkeydown = (event) => this.#key(event);
@@ -158,11 +168,11 @@ export class Palette {
         button.type = "button";
         button.title = button.ariaLabel = name;
         button.tabIndex = i ? -1 : 0;
-        const note = () =>
-          ($("palette-note").textContent = symbol.package
-            ? t("palette.needs", { name, package: symbol.package })
-            : "");
-        button.onfocus = note;
+        button.onfocus = () => {
+          // One tab stop, wherever the focus came from.
+          for (const other of this.#grid.querySelectorAll("button")) other.tabIndex = other === button ? 0 : -1;
+          $("palette-note").textContent = symbol.package ? t("palette.needs", { name, package: symbol.package }) : "";
+        };
         button.onclick = (event) => this.#insert(symbol, event.shiftKey);
         button.onkeydown = (event) => {
           if (event.key !== "Enter" || event.ctrlKey || event.metaKey) return;
@@ -199,9 +209,6 @@ export class Palette {
     }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    if (!buttons[next]) return;
-    buttons[at].tabIndex = -1;
-    buttons[next].tabIndex = 0;
-    buttons[next].focus();
+    buttons[next]?.focus();
   }
 }

@@ -595,6 +595,7 @@ $("open-palette").onclick = openPalette;
 const others: Others = new Others({
   view: () => view,
   file: () => current,
+  blocked: () => document.body.inert,
   listed: (files) => {
     $("others-files").textContent = files.length ? t("others.files", { files: files.join(", ") }) : "";
     $("others-seen").hidden = !files.length;
@@ -630,7 +631,7 @@ async function replaced() {
   // From the first screen, a download that fails leaves no project.
   if ($("project").hidden) return;
   await refreshFiles().catch(showProblem);
-  if (!file) return;
+  if (!file) return others.refresh();
   const text = await readFile(file.path).catch(() => undefined);
   if (text === undefined) closeFile();
   else if (text !== file.saved) showFile(file.path, text);

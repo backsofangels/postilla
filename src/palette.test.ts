@@ -35,6 +35,7 @@ test.each([
   ["$^$", "\\alpha", "$\\alpha ^$"],
   ["$^$", "\\frac{|}{}", "$\\frac{^}{}$"],
   ["a ^xy^", "\\sqrt{|}", "a $\\sqrt{xy}$^"],
+  ["a ^$x$^", "\\sqrt{|}", "a $\\sqrt{x}$^"],
   ["a ^x^", "\\frac{|}{}", "a $\\frac{x}{^}$"],
   ["$^x^$", "\\sqrt{|}", "$\\sqrt{x}^$"],
   ["$a$^", "\\beta", "$a\\beta $^"],
@@ -46,5 +47,6 @@ test.each([
 test("searches every group", () => {
   expect(found("greek", "rightarrow").map(({ insert }) => insert)).toContain("\\Rightarrow");
   expect(found("greek", "")[0].insert).toBe("\\alpha");
+  for (const name of ["\\iint", "\\implies"]) expect(found("", name)[0].package).toBe("amsmath");
   expect(found("sets", "mathbb").every((symbol) => symbol.package === "amssymb")).toBe(true);
 });
