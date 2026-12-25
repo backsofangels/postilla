@@ -1,0 +1,49 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[italian]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Titolo dell'articolo}
+\author{Nome Cognome}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+In poche righe: il problema, il metodo e il risultato principale.
+\end{abstract}
+
+\section{Introduzione}
+Qui si presenta la domanda a cui l'articolo risponde. Le opere di riferimento si citano così~\cite{lamport}.
+
+\section{Metodo}
+Una formula numerata si richiama con il suo nome, come l'equazione~\eqref{eq:media}:
+\begin{equation}
+  \bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i \qquad (x_i \in \mathbb{R}). \label{eq:media}
+\end{equation}
+
+\section{Risultati}
+\begin{table}[ht]
+  \centering
+  \begin{tabular}{lr}
+    \toprule
+    Misura & Valore \\
+    \midrule
+    Prima & 1,0 \\
+    Seconda & 2,0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Un esempio di tabella.}
+\end{table}
+
+\section{Conclusioni}
+Che cosa si è trovato e che cosa resta da fare. Per la composizione delle formule si veda~\cite{knuth}.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

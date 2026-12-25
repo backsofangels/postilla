@@ -274,9 +274,13 @@ impl Repository<'_> {
             }
         };
         let received = self.difference_of_names(&next)?;
+        let before = if started { Some(text(&self.run(&["rev-parse", "HEAD"])?).trim_end().to_owned()) } else { None };
         synced.in_the_way = self.advance(&next)?;
         if !synced.in_the_way.is_empty() {
             return Ok(false);
+        }
+        if let Some(before) = before {
+            self.keep_seen(&before);
         }
         synced.received.extend(received);
         Ok(true)
@@ -435,7 +439,7 @@ impl Repository<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::Project;
     use crate::comments;
     use super::*;
@@ -446,7 +450,7 @@ mod tests {
     }
 
     /// An empty shared project, Anna who has just sent hers, and Marco who has just received it.
-    fn pair() -> (Project, Project) {
+    pub fn pair() -> (Project, Project) {
         let anna = Project::started();
         anna.write(".git/anna", "");
         let shared = anna.outside("condiviso.git");
@@ -462,7 +466,7 @@ mod tests {
         (anna, marco)
     }
 
-    fn sync(project: &Project) -> Synced {
+    pub fn sync(project: &Project) -> Synced {
         let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
         project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
     }
