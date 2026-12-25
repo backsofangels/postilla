@@ -4,7 +4,7 @@ Obiettivo: scrivere un articolo, vederne il PDF e non perdere nessuna versione, 
 
 ## Tappe
 1. **Scheletro.** App Tauri che si avvia. Si apre una cartella, si vedono i file, si modifica e salva un `.tex`.
-2. **PDF.** Compilazione con TeX Live o MiKTeX, oppure con Tectonic se mancano, anteprima con PDF.js, errori mostrati in parole semplici con la riga. Prima di compilare si chiede se ci si fida del progetto. Dal testo al PDF con SyncTeX, con "Mostra nel PDF". File principale e motore si scelgono dal pulsante "Opzioni", con i commenti `% !TEX root` e `% !TEX program`. L'inclusione di Tectonic nell'app viene dopo.
+2. **PDF.** Compilazione solo con MiKTeX, anteprima con PDF.js, errori mostrati in parole semplici con la riga. Prima di compilare si chiede se ci si fida del progetto. Dal testo al PDF con SyncTeX, con "Mostra nel PDF". File principale e motore si scelgono dal pulsante "Opzioni", con i commenti `% !TEX root` e `% !TEX program`.
 3. **Versioni.** "Salva versione", elenco delle versioni, confronto, "Torna a questa versione" (crea una nuova versione).
 4. **Sincronizza.** Con un remoto già configurato, usando le credenziali Git del computer. In caso di conflitto, i file non cambiano finché l'utente non sceglie.
 5. **Scegli il testo.** Le frasi cambiate da entrambi si scelgono una per una, con l'anteprima. Le altre si uniscono da sole.

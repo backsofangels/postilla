@@ -75,7 +75,7 @@ export function findProblems(log: string): Problem[] {
     const found = LOCATED.exec(text);
     if (!found) return;
     const line = Number(found[2]);
-    // Some engines repeat the exclamation mark of the log.
+    // LaTeX errors repeat the exclamation mark of the log.
     const original = found[3].replace(/^!\s*/, "").trim();
     if (ECHO.test(original)) return;
     let [match, key] = explainRule(original);
@@ -89,7 +89,6 @@ export function findProblems(log: string): Problem[] {
     }
     if (key === "tex.notClosed") at = Number(/on input line (\d+)/.exec(original)?.[1]);
     let file = found[1].replace(/\\/g, "/").replace(/^\.\//, "");
-    if (!/\.[^/]+$/.test(file)) file += ".tex";
     // Errors on one line are nearly always the same mistake.
     add({ key, name, file, line: at, original, notice: false }, `${file}:${line}`);
   });

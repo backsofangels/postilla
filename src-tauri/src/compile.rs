@@ -1,6 +1,7 @@
-//! Turns the article into a PDF with the LaTeX programs installed on the computer.
+//! Turns the article into a PDF with the programs of the MiKTeX installed on the computer.
 
 use std::collections::BTreeMap;
+use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -29,21 +30,36 @@ const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 /// is read. Raise it if a real document ever has more SyncTeX data.
 const MAX_SYNCTEX_BYTES: u64 = 256 * 1024 * 1024;
 
-#[derive(Debug, PartialEq)]
-enum Engine {
-    /// TeX Live or MiKTeX: the folder that has `pdflatex`.
-    Distribution(PathBuf),
-    /// Fallback: a single program, but it is always XeTeX.
-    Tectonic(PathBuf),
+/// MiKTeX is told apart by its own control programs, which no other distribution has.
+/// shortcut: on Unix a shared folder like /usr/bin could hold these next to the engines of another
+/// distribution. Check where each link leads if MiKTeX is ever supported there.
+fn is_miktex(folder: &Path) -> bool {
+    ["miktex", "initexmf"].iter().all(|name| program(folder, name).is_file())
 }
 
-/// An installed distribution wins, because it has pdfLaTeX like Overleaf and the journals.
-fn find_engine(folders: &[PathBuf]) -> Option<Engine> {
-    let with = |name: &str| folders.iter().find(|folder| program(folder, name).is_file());
-    match with("pdflatex") {
-        Some(folder) => Some(Engine::Distribution(folder.clone())),
-        None => with("tectonic").map(|folder| Engine::Tectonic(program(folder, "tectonic"))),
-    }
+/// Also true through a link or junction, and when in doubt. `root` is canonical.
+fn inside(path: &Path, root: &Path) -> bool {
+    path.canonicalize().map_or(true, |path| path.starts_with(root))
+}
+
+/// The folder of MiKTeX that compiles. Nothing is started to find it, and nothing that is in the
+/// project or reached through a relative entry counts.
+fn find_miktex(folders: &[PathBuf], root: &Path) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let outside = |folder: &Path| ["pdflatex", "miktex"].iter().all(|name| !inside(&program(folder, name), &root));
+    folders.iter().find(|folder| folder.is_absolute() && is_miktex(folder) && outside(folder)).cloned()
+}
+
+/// Where MiKTeX looks for the programs it starts by name: its own folder first.
+fn child_path(bin: &Path, folders: &[PathBuf], root: &Path) -> Vec<PathBuf> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    // On Windows a TeX folder holds nothing else, so another distribution is left out entirely:
+    // MiKTeX must not borrow from it a program it lacks. On Unix that could drop /usr/bin.
+    let other_tex = |folder: &Path| {
+        cfg!(windows) && !is_miktex(folder) && ["pdflatex", "kpsewhich"].iter().any(|n| program(folder, n).is_file())
+    };
+    let rest = folders.iter().filter(|f| f.is_absolute() && !inside(f, &root) && !other_tex(f));
+    [bin.to_owned()].into_iter().chain(rest.cloned()).collect()
 }
 
 fn source(file: &Path) -> String {
@@ -215,10 +231,6 @@ pub struct Outcome {
     /// A program this article needs and the computer does not have.
     missing_tool: Option<&'static str>,
     log: String,
-    /// The program the main file asks for.
-    requested: &'static str,
-    /// The program that compiles it: the requested one, or Tectonic.
-    used: &'static str,
     /// Nothing ran: the user has not said that the project can be trusted.
     needs_permission: bool,
 }
@@ -245,9 +257,12 @@ struct Shown {
 /// Where a document is and where its build files go: never inside the user's project.
 struct Job<'a> {
     root: &'a Path,
+    /// The MiKTeX folder that every program comes from.
+    bin: PathBuf,
+    /// The search path those programs get.
+    path: OsString,
     folder: PathBuf,
     name: String,
-    stem: String,
     out: PathBuf,
 }
 
@@ -279,9 +294,8 @@ impl Compiler {
         let _turn = self.turn.lock().unwrap();
         self.process.start();
         let main = find_main(root, path, shown)?;
-        let engine = find_engine(folders).ok_or(Error::NoEngine)?;
+        let bin = find_miktex(folders, root).ok_or(Error::NoEngine)?;
         let requested = requested_program(&source(&main));
-        let used = if matches!(engine, Engine::Tectonic(_)) { "tectonic" } else { requested };
         // Compiling a project runs what it says, so before the yes of the user nothing starts.
         if !trusted {
             return Ok(Outcome {
@@ -290,8 +304,6 @@ impl Compiler {
                 pdf: false,
                 missing_tool: None,
                 log: String::new(),
-                requested,
-                used,
                 needs_permission: true,
             });
         }
@@ -299,21 +311,18 @@ impl Compiler {
         let text = |part: Option<&std::ffi::OsStr>| part.and_then(|p| p.to_str()).map(str::to_owned);
         let job = Job {
             root,
+            path: env::join_paths(child_path(&bin, folders, root)).map_err(|_| Error::Io)?,
+            bin,
             folder: plain(folder),
             name: text(main.file_name()).ok_or(Error::Io)?,
-            stem: text(main.file_stem()).ok_or(Error::Io)?,
             // One folder for each program: they cannot read each other's pass files.
-            out: plain(cache).join(format!("{:016x}", hash((&main, used)))),
+            out: plain(cache).join(format!("{:016x}", hash((&main, requested)))),
         };
         mirror_folders(folder, &job.out)?;
 
-        let name = if matches!(engine, Engine::Tectonic(_)) { &job.stem } else { OUTPUT };
-        let pdf = job.out.join(name).with_added_extension("pdf");
+        let pdf = job.out.join(OUTPUT).with_added_extension("pdf");
         let before = modified(&pdf);
-        let result = match engine {
-            Engine::Distribution(bin) => self.run_distribution(&bin, &job, requested),
-            Engine::Tectonic(tectonic) => self.run_tectonic(&tectonic, &job),
-        };
+        let result = self.run_latex(&job, requested);
         if let Err(Error::Stopped) = result {
             clean(&job.out);
         }
@@ -321,7 +330,7 @@ impl Compiler {
         let written = modified(&pdf).is_some_and(|now| Some(now) != before);
         *self.pdf.lock().unwrap() = pdf.is_file().then(|| (pdf, job.folder.clone()));
         let main = relative(root, &main)?;
-        Ok(Outcome { main, ok, pdf: written, missing_tool, log, requested, used, needs_permission: false })
+        Ok(Outcome { main, ok, pdf: written, missing_tool, log, needs_permission: false })
     }
 
     pub fn read_pdf(&self) -> Result<Vec<u8>, Error> {
@@ -346,21 +355,19 @@ impl Compiler {
         self.process.stop();
     }
 
-    fn run(&self, command: &mut Command) -> Result<Output, Error> {
-        self.process.run(prepare(command))
+    fn run(&self, command: &mut Command, job: &Job) -> Result<Output, Error> {
+        self.process.run(prepare(command).env("PATH", &job.path))
     }
 
     /// Repeats LaTeX until its own files stop changing, with the bibliography and index in between.
     /// shortcut: no glossaries and no latexmkrc, use latexmk when an article needs them.
-    fn run_distribution(
+    fn run_latex(
         &self,
-        bin: &Path,
         job: &Job,
         latex: &'static str,
     ) -> Result<(bool, Option<&'static str>, String), Error> {
+        let bin = &job.bin;
         let file = |extension: &str| job.out.join(format!("{OUTPUT}.{extension}"));
-        // Only MiKTeX has this program, and only MiKTeX can fetch missing packages by itself.
-        let miktex = program(bin, "miktex").is_file();
         let mut before = fingerprint(&job.out);
         let mut missing_tool = None;
         let mut ok = false;
@@ -368,19 +375,12 @@ impl Compiler {
         for _ in 0..MAX_PASSES {
             let started = SystemTime::now();
             let mut command = Command::new(program(bin, latex));
-            if miktex {
-                command.arg("--enable-installer");
-            }
+            // Lets MiKTeX fetch missing packages by itself.
+            command.arg("--enable-installer");
             // Always said, so no setting of the computer lets a document start any program.
             // XeTeX needs none: its driver converts the EPS figures.
-            command.arg(match (latex == "xelatex", miktex) {
-                (true, true) => "--disable-write18",
-                (true, false) => "-no-shell-escape",
-                (false, true) => "--restrict-write18",
-                (false, false) => "-shell-restricted",
-            });
-            // EPS figures need only this one. The first name is read by TeX Live, the second by MiKTeX.
-            command.env("shell_escape_commands", "repstopdf");
+            command.arg(if latex == "xelatex" { "--disable-write18" } else { "--restrict-write18" });
+            // EPS figures need only this one.
             command.env("MIKTEX_CORE_ALLOWEDSHELLCOMMANDS", "miktex-epstopdf");
             command.args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]);
             // XeTeX would start the PDF driver by itself, see `run_driver`.
@@ -389,17 +389,20 @@ impl Compiler {
             }
             command.arg(format!("-jobname={OUTPUT}"));
             command.arg(joined("-output-directory=", &job.out)).arg(&job.name).current_dir(&job.folder);
-            ok = match self.run(&mut command) {
+            ok = match self.run(&mut command, job) {
                 Err(Error::Missing) => return Ok((false, Some(latex), String::new())),
                 result => result?.status.success(),
             };
             let written = |extension| modified(&file(extension)).is_some_and(|time| time >= started);
             if latex == "xelatex" && written("xdv") {
-                let quote = if miktex && cfg!(windows) { '"' } else { '\'' };
-                let found = [bin.to_owned()].into_iter().chain(search_path());
-                let name = if !miktex { "rungs" } else if cfg!(windows) { "mgs" } else { "gs" };
-                let found = found.map(|folder| program(&folder, name)).find(|p| p.is_file());
-                let ghostscript = found.unwrap_or_else(|| program(bin, name));
+                let quote = if cfg!(windows) { '"' } else { '\'' };
+                // MiKTeX brings Ghostscript on Windows; elsewhere it uses the one of the system.
+                let ghostscript = if cfg!(windows) {
+                    program(bin, "mgs")
+                } else {
+                    let found = env::split_paths(&job.path).map(|folder| program(&folder, "gs")).find(|p| p.is_file());
+                    found.unwrap_or_else(|| program(bin, "gs"))
+                };
                 // Between single quotes, a name with one of them would end up read as a command.
                 let template = driver_template(&ghostscript, quote)
                     .filter(|_| quote == '"' || !quoted_postscript(job.root, false));
@@ -407,7 +410,7 @@ impl Compiler {
                     let why = "! Postilla: rename the PostScript figures and folders that have a ' in their name.";
                     return Ok((false, None, why.to_owned()));
                 };
-                match self.run_driver(bin, job, miktex, &template) {
+                match self.run_driver(job, &template) {
                     Err(Error::Missing) => return Ok((false, Some("xdvipdfmx"), String::new())),
                     result => ok &= result?,
                 }
@@ -433,12 +436,12 @@ impl Compiler {
                 let key = bibliography_key(job, biber);
                 let key_file = job.out.join(BIBLIOGRAPHY_KEY);
                 if !file("bbl").is_file() || source(&key_file) != key {
-                    missing_tool = self.run_tool(bin, if biber { "biber" } else { "bibtex" }, job)?;
+                    missing_tool = self.run_tool(if biber { "biber" } else { "bibtex" }, job)?;
                     fs::write(key_file, key)?;
                 }
             }
             if fs::metadata(file("idx")).is_ok_and(|idx| idx.len() > 0) {
-                missing_tool = missing_tool.or(self.run_tool(bin, "makeindex", job)?);
+                missing_tool = missing_tool.or(self.run_tool("makeindex", job)?);
             }
 
             let after = fingerprint(&job.out);
@@ -451,51 +454,30 @@ impl Compiler {
     }
 
     /// Turns what XeTeX wrote into the PDF, with the converter chosen by Postilla and by its full path.
-    fn run_driver(&self, bin: &Path, job: &Job, miktex: bool, template: &str) -> Result<bool, Error> {
-        let mut command = Command::new(program(bin, "xdvipdfmx"));
-        if miktex {
-            command.arg("--miktex-enable-installer");
-        }
+    fn run_driver(&self, job: &Job, template: &str) -> Result<bool, Error> {
+        let mut command = Command::new(program(&job.bin, "xdvipdfmx"));
+        command.arg("--miktex-enable-installer");
         command.args(["-q", "-E", "-D", template]);
         command.arg("-o").arg(job.out.join(OUTPUT).with_added_extension("pdf"));
         command.arg(job.out.join(OUTPUT).with_added_extension("xdv")).current_dir(&job.folder);
-        Ok(self.run(&mut command)?.status.success())
+        Ok(self.run(&mut command, job)?.status.success())
     }
 
     /// Runs in the build folder, but also looks for files in the project. A failure shows in its log.
     fn run_tool(
         &self,
-        bin: &Path,
         tool: &'static str,
         job: &Job,
     ) -> Result<Option<&'static str>, Error> {
         let mut folders = joined("", &job.folder);
         // The empty last entry means "then the usual places".
         folders.push(if cfg!(windows) { ";" } else { ":" });
-        let mut command = Command::new(program(bin, tool));
+        let mut command = Command::new(program(&job.bin, tool));
         command.arg(OUTPUT).current_dir(&job.out).env("BIBINPUTS", &folders).env("BSTINPUTS", &folders);
-        match self.run(&mut command) {
+        match self.run(&mut command, job) {
             Err(Error::Missing) => Ok(Some(tool)),
             result => result.map(|_| None),
         }
-    }
-
-    fn run_tectonic(
-        &self,
-        tectonic: &Path,
-        job: &Job,
-    ) -> Result<(bool, Option<&'static str>, String), Error> {
-        let mut command = Command::new(tectonic);
-        command.args(["-X", "compile", "--keep-logs", "--synctex", "--untrusted", "--outdir"]);
-        command.arg(&job.out).arg(&job.name).current_dir(&job.folder);
-        let output = self.run(&mut command)?;
-        let messages = String::from_utf8_lossy(&output.stderr);
-        let missing = messages.contains("external tool biber") && messages.contains("program not found");
-        // Tectonic puts `file:line: message` here, while the text around the error is in the log.
-        let errors: String =
-            messages.lines().filter_map(|l| l.strip_prefix("error: ")).flat_map(|l| [l, "\n"]).collect();
-        let log = errors + &read_log(&job.out.join(format!("{}.log", job.stem)));
-        Ok((output.status.success(), missing.then_some("biber"), log))
     }
 }
 
@@ -653,25 +635,22 @@ mod tests {
     #[test]
     fn does_nothing_without_trust() {
         // Empty programs: had one of them been started, `compile` would fail.
-        let tools = ["pdflatex", "lualatex", "xelatex", "bibtex", "biber"].map(|n| format!("bin/{n}{EXE_SUFFIX}"));
-        let tectonic = format!("tectonic/tectonic{EXE_SUFFIX}");
-        let mut programs: Vec<_> = tools.iter().map(|name| (name.as_str(), "")).collect();
-        programs.push((&tectonic, ""));
+        let tools = ["miktex", "initexmf", "pdflatex", "lualatex", "xelatex", "bibtex", "biber"];
+        let tools = tools.map(|n| format!("bin/{n}{EXE_SUFFIX}"));
+        let programs: Vec<_> = tools.iter().map(|name| (name.as_str(), "")).collect();
         let (temp, installed) = project(&programs);
         let cache = temp.path().join("cache");
         let lua = format!("% !TEX program = lualatex\n{DOCUMENT}");
-        for (text, requested) in [(DOCUMENT, "pdflatex"), (lua.as_str(), "lualatex")] {
+        for text in [DOCUMENT, lua.as_str()] {
             let (_temp, root) = project(&[("parti/main.tex", text), ("old.pdf", "uno")]);
-            for (folder, used) in [("bin", requested), ("tectonic", "tectonic")] {
-                let compiler = Compiler::default();
-                *compiler.pdf.lock().unwrap() = Some((root.join("old.pdf"), plain(&root)));
-                let folders = [installed.join(folder)];
-                let refused = compiler.compile_with(&folders, &root, "parti/main.tex", "", false, &cache).unwrap();
-                assert!(refused.needs_permission && !refused.ok && !refused.pdf, "{refused:?}");
-                assert!(refused.log.is_empty() && refused.missing_tool.is_none(), "{refused:?}");
-                assert_eq!((refused.main.as_str(), refused.requested, refused.used), ("parti/main.tex", requested, used));
-                assert_eq!(compiler.read_pdf().unwrap(), b"uno");
-            }
+            let compiler = Compiler::default();
+            *compiler.pdf.lock().unwrap() = Some((root.join("old.pdf"), plain(&root)));
+            let folders = [installed.join("bin")];
+            let refused = compiler.compile_with(&folders, &root, "parti/main.tex", "", false, &cache).unwrap();
+            assert!(refused.needs_permission && !refused.ok && !refused.pdf, "{refused:?}");
+            assert!(refused.log.is_empty() && refused.missing_tool.is_none(), "{refused:?}");
+            assert_eq!(refused.main, "parti/main.tex");
+            assert_eq!(compiler.read_pdf().unwrap(), b"uno");
             let mut found = Vec::new();
             walk(&root, &mut |file| found.push(file.to_owned()));
             assert_eq!(found.len(), 2, "{found:?}");
@@ -682,13 +661,12 @@ mod tests {
     const EPS: &str = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n0 0 moveto 10 10 lineto stroke\n%%EOF\n";
 
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX"]
+    #[ignore = "needs MiKTeX"]
     fn pdflatex_converts_eps() {
         let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\\includegraphics{fig.eps}x\\end{document}\n";
         let (temp, root) = project(&[("main.tex", text), ("fig.eps", EPS)]);
-        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
-        let job = job(&root, &temp.path().join("out"), "main");
-        let (ok, missing, log) = Compiler::default().run_distribution(&bin, &job, "pdflatex").unwrap();
+        let job = job(&root, &temp.path().join("out"));
+        let (ok, missing, log) = Compiler::default().run_latex(&job, "pdflatex").unwrap();
         assert!(ok && missing.is_none(), "{log}");
     }
 
@@ -706,35 +684,34 @@ mod tests {
     }
 
     fn builds_and_finds_lines(latex: &'static str) {
-        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
         let (temp, root) = project(ARTICLE);
-        let article = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let article = job(&root, &temp.path().join("Niccolò Rossi"));
         let compiler = Compiler::default();
-        let (ok, missing, log) = compiler.run_distribution(&bin, &article, latex).unwrap();
+        let (ok, missing, log) = compiler.run_latex(&article, latex).unwrap();
         assert!(ok && missing.is_none() && !log.contains("undefined"), "{log}");
 
         let files = long_article();
         let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
-        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
-        let (ok, _, log) = compiler.run_distribution(&bin, &job, latex).unwrap();
-        assert!(ok, "{log}");
-        check_places(&compiler, &job, "postilla-output.pdf");
+        let job = job(&root, &temp.path().join("Niccolò Rossi"));
+        let (ok, _, log) = compiler.run_latex(&job, latex).unwrap();
+        assert!(ok && log.contains("MiKTeX"), "{log}");
+        check_places(&compiler, &job);
     }
 
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX with XeLaTeX"]
+    #[ignore = "needs MiKTeX with XeLaTeX"]
     fn xelatex_finds_lines() {
         builds_and_finds_lines("xelatex");
     }
 
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX with LuaLaTeX"]
+    #[ignore = "needs MiKTeX with LuaLaTeX"]
     fn lualatex_finds_lines() {
         builds_and_finds_lines("lualatex");
     }
 
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX with XeLaTeX and LuaLaTeX"]
+    #[ignore = "needs MiKTeX with XeLaTeX and LuaLaTeX"]
     fn changes_program_on_the_same_document() {
         let (temp, root) = project(&[("main.tex", DOCUMENT)]);
         let cache = temp.path().join("cache");
@@ -742,21 +719,36 @@ mod tests {
         for latex in ["pdflatex", "xelatex", "lualatex", "pdflatex"] {
             fs::write(root.join("main.tex"), format!("% !TEX program = {latex}\n{DOCUMENT}")).unwrap();
             let outcome = compiler.compile(&root, "main.tex", "", true, &cache).unwrap();
-            assert!(outcome.ok && outcome.pdf && outcome.used == latex, "{}", outcome.log);
+            let banner = match latex {
+                "xelatex" => "This is XeTeX",
+                "lualatex" => "This is LuaHBTeX",
+                _ => "This is pdfTeX",
+            };
+            let log = &outcome.log;
+            assert!(outcome.ok && outcome.pdf && log.contains(banner) && log.contains("MiKTeX"), "{log}");
         }
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
     }
 
+    /// Empty files stand for the programs: nothing here is started.
     #[test]
-    fn prefers_a_distribution_to_tectonic() {
-        let (_temp, root) = project(&[
-            (&format!("a/tectonic{EXE_SUFFIX}"), ""),
-            (&format!("b/pdflatex{EXE_SUFFIX}"), ""),
-        ]);
-        let (a, b) = (root.join("a"), root.join("b"));
-        assert_eq!(find_engine(&[a.clone(), b.clone()]), Some(Engine::Distribution(b)));
-        assert_eq!(find_engine(std::slice::from_ref(&a)), Some(Engine::Tectonic(program(&a, "tectonic"))));
-        assert_eq!(find_engine(&[]), None);
+    fn chooses_only_miktex_outside_the_project() {
+        let fake = |folder: &str, names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| format!("{folder}/{name}{EXE_SUFFIX}")).collect()
+        };
+        let miktex = ["miktex", "initexmf", "pdflatex"];
+        let files = [fake("texlive", &["pdflatex", "kpsewhich"]), fake("miktex", &miktex)].concat();
+        let (_temp, installed) = project(&files.iter().map(|f| (f.as_str(), "")).collect::<Vec<_>>());
+        let planted = fake("tools", &miktex);
+        let (_temp2, root) = project(&planted.iter().map(|f| (f.as_str(), "")).collect::<Vec<_>>());
+        let (other, real) = (installed.join("texlive"), installed.join("miktex"));
+        let relative = PathBuf::from("tools");
+        let folders = [relative.clone(), root.join("tools"), root.join("tools/../tools"), other.clone(), real.clone()];
+        assert_eq!(find_miktex(&folders, &root), Some(real.clone()));
+        assert_eq!(find_miktex(&folders[..4], &root), None);
+        let path = child_path(&real, &folders, &root);
+        let expected = if cfg!(windows) { vec![real.clone(), real] } else { vec![real.clone(), other, real] };
+        assert_eq!(path, expected);
     }
 
     const ARTICLE: &[(&str, &str)] = &[
@@ -768,14 +760,17 @@ mod tests {
         ("biblio.bib", "@misc{rossi, author={Rossi, Anna}, title={Reti}, year={2025}}\n"),
     ];
 
-    fn job<'a>(root: &'a Path, out: &Path, stem: &str) -> Job<'a> {
+    fn job<'a>(root: &'a Path, out: &Path) -> Job<'a> {
         mirror_folders(root, out).unwrap();
-        Job { root, folder: plain(root), name: format!("{stem}.tex"), stem: stem.into(), out: plain(out) }
+        let bin = find_miktex(&search_path(), root).expect("MiKTeX is not installed");
+        let path = env::join_paths(child_path(&bin, &search_path(), root)).unwrap();
+        Job { root, bin, path, folder: plain(root), name: "main.tex".into(), out: plain(out) }
     }
 
     /// The page where the compiler's last PDF has that line.
-    fn page(compiler: &Compiler, job: &Job, pdf: &str, path: &str, line: usize) -> Option<usize> {
-        *compiler.pdf.lock().unwrap() = Some((job.out.join(pdf), job.folder.clone()));
+    fn page(compiler: &Compiler, job: &Job, path: &str, line: usize) -> Option<usize> {
+        let pdf = job.out.join(OUTPUT).with_added_extension("pdf");
+        *compiler.pdf.lock().unwrap() = Some((pdf, job.folder.clone()));
         compiler.read_pdf().unwrap();
         compiler.find_in_pdf(job.root, path, line).unwrap().map(|place| {
             // One column, not the whole body of the page.
@@ -785,8 +780,8 @@ mod tests {
     }
 
     /// Two columns, a chapter on the same page and one on a new page, and a paragraph on two pages.
-    fn check_places(compiler: &Compiler, job: &Job, pdf: &str) {
-        let find = |path, line| page(compiler, job, pdf, path, line);
+    fn check_places(compiler: &Compiler, job: &Job) {
+        let find = |path, line| page(compiler, job, path, line);
         assert_eq!(find("main.tex", 1), Some(1));
         assert_eq!(find("main.tex", 4), Some(1));
         assert_eq!(find("capitoli/intro.tex", 1), Some(1));
@@ -816,35 +811,34 @@ mod tests {
 
     /// These need a real LaTeX: `cargo test -- --ignored`.
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX"]
-    fn distribution_builds_an_article_without_touching_the_project() {
+    #[ignore = "needs MiKTeX"]
+    fn miktex_builds_an_article_without_touching_the_project() {
         let (temp, root) = project(ARTICLE);
-        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
-        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let job = job(&root, &temp.path().join("Niccolò Rossi"));
         let compiler = Compiler::default();
-        let (ok, missing, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        let (ok, missing, log) = compiler.run_latex(&job, "pdflatex").unwrap();
         assert!(ok && missing.is_none(), "{log}");
         assert!(!log.contains("undefined"), "{log}");
         assert!(job.out.join(OUTPUT).with_added_extension("pdf").is_file());
 
         fs::write(job.out.join(OUTPUT).with_added_extension("aux"), "\\relax\n\\rovinato{").unwrap();
-        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        let (ok, _, log) = compiler.run_latex(&job, "pdflatex").unwrap();
         assert!(ok && !log.contains("undefined"), "{log}");
 
         fs::write(root.join("capitoli/metodo.tex"), "Uno\n\n\\sbagliato\n").unwrap();
-        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        let (ok, _, log) = compiler.run_latex(&job, "pdflatex").unwrap();
         assert!(!ok && log.contains("metodo.tex:3: Undefined control sequence"), "{log}");
 
         // A new citation in a chapter, first seen by a run with an error.
         let bib = "@misc{rossi, title={Reti}}\n@misc{bianchi, title={Nodi}}\n";
         fs::write(root.join("biblio.bib"), bib).unwrap();
         fs::write(root.join("capitoli/metodo.tex"), "Vedi \\cite{bianchi} \\sbagliato\n").unwrap();
-        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        let (ok, _, log) = compiler.run_latex(&job, "pdflatex").unwrap();
         assert!(!ok && !log.contains("Citation"), "{log}");
         fs::write(root.join("capitoli/metodo.tex"), "Vedi \\cite{rossi}\n").unwrap();
-        compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        compiler.run_latex(&job, "pdflatex").unwrap();
         fs::write(root.join("capitoli/metodo.tex"), "Vedi \\cite{bianchi}\n").unwrap();
-        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        let (ok, _, log) = compiler.run_latex(&job, "pdflatex").unwrap();
         assert!(ok && !log.contains("undefined"), "{log}");
         let mut files = Vec::new();
         walk(&root, &mut |file| files.push(file.to_owned()));
@@ -852,38 +846,21 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX"]
-    fn distribution_finds_a_line_in_the_pdf() {
+    #[ignore = "needs MiKTeX"]
+    fn miktex_finds_a_line_in_the_pdf() {
         let files = long_article();
         let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
-        let Some(Engine::Distribution(bin)) = find_engine(&search_path()) else { panic!("not installed") };
-        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
+        let job = job(&root, &temp.path().join("Niccolò Rossi"));
         let compiler = Compiler::default();
-        let (ok, _, log) = compiler.run_distribution(&bin, &job, "pdflatex").unwrap();
+        let (ok, _, log) = compiler.run_latex(&job, "pdflatex").unwrap();
         assert!(ok, "{log}");
-        check_places(&compiler, &job, "postilla-output.pdf");
+        check_places(&compiler, &job);
         // The same through `compile`, which remembers the folder of the main file by itself.
         let compiler = Compiler::default();
         compiler.compile(&root, "capitoli/metodo.tex", "", true, &temp.path().join("cache")).unwrap();
         compiler.read_pdf().unwrap();
         let place = compiler.find_in_pdf(&root, "capitoli/metodo.tex", 1).unwrap();
         assert_eq!(place.map(|p| p.page), Some(2));
-        let mut found = Vec::new();
-        walk(&root, &mut |file| found.push(file.to_owned()));
-        assert_eq!(found.len(), files.len(), "{found:?}");
-    }
-
-    #[test]
-    #[ignore = "needs Tectonic"]
-    fn tectonic_finds_a_line_in_the_pdf() {
-        let files = long_article();
-        let (temp, root) = project(&files.iter().map(|(p, t)| (*p, t.as_str())).collect::<Vec<_>>());
-        let tectonic = search_path().iter().map(|f| program(f, "tectonic")).find(|p| p.is_file()).unwrap();
-        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
-        let compiler = Compiler::default();
-        let (ok, _, log) = compiler.run_tectonic(&tectonic, &job).unwrap();
-        assert!(ok, "{log}");
-        check_places(&compiler, &job, "main.pdf");
         let mut found = Vec::new();
         walk(&root, &mut |file| found.push(file.to_owned()));
         assert_eq!(found.len(), files.len(), "{found:?}");
@@ -914,29 +891,10 @@ mod tests {
         assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1).unwrap().map(|p| p.page), Some(1));
     }
 
-    #[test]
-    #[ignore = "needs Tectonic"]
-    fn tectonic_builds_an_article_without_touching_the_project() {
-        let (temp, root) = project(ARTICLE);
-        let tectonic = search_path().iter().map(|f| program(f, "tectonic")).find(|p| p.is_file()).unwrap();
-        let job = job(&root, &temp.path().join("Niccolò Rossi"), "main");
-        let compiler = Compiler::default();
-        let (ok, missing, log) = compiler.run_tectonic(&tectonic, &job).unwrap();
-        assert!(ok && missing.is_none(), "{log}");
-        assert!(job.out.join("main.pdf").is_file());
-
-        fs::write(root.join("capitoli/metodo.tex"), "Uno\n\n\\sbagliato\n").unwrap();
-        let (ok, _, log) = compiler.run_tectonic(&tectonic, &job).unwrap();
-        assert!(!ok && log.contains("metodo.tex:3: Undefined control sequence"), "{log}");
-        let mut files = Vec::new();
-        walk(&root, &mut |file| files.push(file.to_owned()));
-        assert_eq!(files.len(), 3, "{files:?}");
-    }
-
     /// The autosave stops the compilation to replace the file it holds.
     #[cfg(windows)]
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX"]
+    #[ignore = "needs MiKTeX"]
     fn stop_frees_the_source_for_saving() {
         let text = "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}";
         let (temp, root) = project(&[("main.tex", text)]);
@@ -959,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs TeX Live or MiKTeX"]
+    #[ignore = "needs MiKTeX"]
     fn stop_ends_an_endless_document() {
         let (temp, root) = project(&[("main.tex", "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}")]);
         let compiler = Compiler::default();

@@ -21,7 +21,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere che:
 
 - non ci sono pacchetti preparati in automatico; quelli costruiti dal codice non sono firmati e usano Git e LaTeX del computer;
-- è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS; TeX Live non è ancora stato verificato;
+- è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
 - un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
 - l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
 
@@ -46,7 +46,7 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 
 - Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
 - File principale e motore (pdfLaTeX, XeLaTeX, LuaLaTeX) si scelgono dal pulsante "Opzioni". La scelta è scritta nel testo con i commenti `% !TEX root = ...` e `% !TEX program = ...`, quindi arriva anche ai collaboratori con la sincronizzazione. Dal pannello non si può togliere `% !TEX root` da un capitolo: la riga si elimina a mano nel file.
-- Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (LuaLaTeX, `biber` con `biblatex`, anche con Tectonic), anche con modifiche ricevute a progetto aperto.
+- Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (LuaLaTeX, `biber` con `biblatex`), anche con modifiche ricevute a progetto aperto.
 - I programmi esterni avviati da LaTeX sono limitati alla conversione delle figure EPS, e con XeLaTeX non ne parte nessuno. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
 - Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Funziona solo nella direzione dal testo al PDF, e dal preambolo il riquadro può evidenziare uno spazio vuoto.
@@ -70,11 +70,11 @@ Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer 
 | Programma | A cosa serve | Note |
 |---|---|---|
 | [Git](https://git-scm.com/) 2.38 o successivo | Versioni e sincronizzazione | Con Git 2.28 funzionano solo le versioni |
-| TeX Live, [MiKTeX](https://miktex.org/download) o [Tectonic](https://tectonic-typesetting.github.io/) | PDF | Tectonic viene usato solo se mancano gli altri due |
+| [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati |
 
 Per i file grandi (git-lfs) in un progetto con un file `.lfsconfig` serve Git 2.40 o successivo.
 
-Con Tectonic, gli articoli che usano `biblatex` richiedono anche `biber`, da installare a parte.
+Postilla avvia solo i programmi di MiKTeX, anche se sul computer c'è un'altra distribuzione LaTeX. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
 ## Compilare dai sorgenti
 
@@ -139,7 +139,7 @@ design/                 bozzetti
 | `cargo test` | `src-tauri` | Test della parte in Rust |
 | `cargo test -- --include-ignored` | `src-tauri` | Aggiunge i test con i programmi LaTeX veri |
 
-L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
+L'ultimo comando richiede MiKTeX.
 
 ### Controlli automatici
 

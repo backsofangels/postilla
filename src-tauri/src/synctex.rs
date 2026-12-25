@@ -60,7 +60,7 @@ pub fn find(mut data: impl BufRead, is_file: impl Fn(&str) -> bool, wanted: usiz
         let text = text.trim_end_matches('\r');
 
         if let Some(input) = text.strip_prefix("Input:") {
-            // Only the first `:` separates: Windows names have one too. Tectonic leaves some empty.
+            // Only the first `:` separates: Windows names have one too. Some are empty.
             if let Some((tag, name)) = input.split_once(':')
                 && !name.is_empty()
                 && is_file(name)

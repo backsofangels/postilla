@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { explain, language, t } from "./i18n";
-import type { Engine } from "./magic";
 import { PdfView } from "./pdf";
 import { findProblems, type Problem } from "./problems";
 import type { Place } from "./reveal";
@@ -11,8 +10,6 @@ interface Outcome {
   pdf: boolean;
   missing_tool: string | null;
   log: string;
-  requested: Engine;
-  used: Engine | "tectonic";
   /** Nothing ran: the user has to trust the project first. */
   needs_permission: boolean;
 }
@@ -278,7 +275,7 @@ export class Preview {
     this.#list(outcome);
   }
 
-  #list({ ok, main, log, missing_tool, requested, used }: Outcome) {
+  #list({ ok, main, log, missing_tool }: Outcome) {
     const items: HTMLElement[] = [];
     if (missing_tool) items.push(this.#item(t("tex.missingTool", { name: missing_tool })));
     const problems = findProblems(log);
@@ -300,11 +297,6 @@ export class Preview {
     }
     // Notices alone do not explain a failure.
     if (!ok && items.every((item) => item.classList.contains("notice"))) items.unshift(this.#item(t("tex.unknown")));
-    if (requested === "lualatex" && used === "tectonic") {
-      const item = this.#item(t("tex.luaWithTectonic"));
-      item.className = "notice";
-      items.push(item);
-    }
     $("pdf-problems").replaceChildren(...items);
     $("pdf-problems").hidden = !items.length;
   }

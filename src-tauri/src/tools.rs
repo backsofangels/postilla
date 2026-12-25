@@ -9,7 +9,7 @@ use crate::project::Error;
 
 /// macOS does not give apps the search path of the terminal.
 #[cfg(target_os = "macos")]
-const EXTRA_FOLDERS: &[&str] = &["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
+const EXTRA_FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 #[cfg(not(target_os = "macos"))]
 const EXTRA_FOLDERS: &[&str] = &[];
 
@@ -35,9 +35,11 @@ pub fn plain(path: &Path) -> PathBuf {
     }
 }
 
-/// Safe search path, and no terminal window on Windows.
+/// Safe search path unless the caller chose one, and no terminal window on Windows.
 pub fn quiet(command: &mut Command) -> &mut Command {
-    command.env("PATH", env::join_paths(search_path()).unwrap_or_default());
+    if !command.get_envs().any(|(name, _)| name == "PATH") {
+        command.env("PATH", env::join_paths(search_path()).unwrap_or_default());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -95,7 +97,26 @@ impl Runner {
 
 fn kill_tree(id: u32) {
     #[cfg(windows)]
-    let _ = quiet(Command::new("taskkill").args(["/T", "/F", "/PID", &id.to_string()])).output();
+    {
+        // By its full path: a `taskkill` earlier on PATH is not the one of Windows.
+        let windows = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
+        let taskkill = windows.join(r"System32\taskkill.exe");
+        let _ = quiet(Command::new(taskkill).args(["/T", "/F", "/PID", &id.to_string()])).output();
+    }
     #[cfg(unix)]
     let _ = Command::new("kill").args(["-KILL", "--", &format!("-{id}")]).output();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MiKTeX gets its own folder first only while this holds.
+    #[test]
+    fn keeps_the_search_path_of_the_caller() {
+        let mut command = Command::new("x");
+        quiet(command.env("PATH", "a"));
+        let path = command.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value);
+        assert_eq!(path, Some("a".as_ref()));
+    }
 }
