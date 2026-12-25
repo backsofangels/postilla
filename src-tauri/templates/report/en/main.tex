@@ -1,0 +1,40 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Title of the report}
+\author{Name Surname}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\chapter{Goals}
+What was asked and why. The work follows the conventions described in~\cite{lamport}.
+
+\chapter{Activities}
+\begin{table}[ht]
+  \centering
+  \begin{tabular}{ll}
+    \toprule
+    Period & Activity \\
+    \midrule
+    First stage & Data collection \\
+    Second stage & Analysis \\
+    \bottomrule
+  \end{tabular}
+  \caption{The stages of the work.}
+\end{table}
+
+\chapter{Results}
+The observed growth is described by $y(t) = y_0 e^{kt}$, where $k \in \mathbb{R}$~\cite{knuth}.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

@@ -1,0 +1,49 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Title of the article}
+\author{Name Surname}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+In a few lines: the problem, the method and the main result.
+\end{abstract}
+
+\section{Introduction}
+State here the question the article answers. Cite the works you rely on like this~\cite{lamport}.
+
+\section{Method}
+A numbered formula is referred to by its name, as equation~\eqref{eq:mean}:
+\begin{equation}
+  \bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i \qquad (x_i \in \mathbb{R}). \label{eq:mean}
+\end{equation}
+
+\section{Results}
+\begin{table}[ht]
+  \centering
+  \begin{tabular}{lr}
+    \toprule
+    Measure & Value \\
+    \midrule
+    First & 1.0 \\
+    Second & 2.0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{An example of a table.}
+\end{table}
+
+\section{Conclusions}
+What was found and what remains to be done. For typesetting formulas see~\cite{knuth}.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

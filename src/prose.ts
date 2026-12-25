@@ -269,3 +269,22 @@ export function countWords(text: string, ranges = skipped(text)): number {
     .split(/[\s~&]+|-{2,}|[–—]/)
     .filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 }
+
+/** True where `$…$` is needed: false inside math, comments, code, the preamble, and whenever in doubt. */
+export function plainMath(text: string, at: number): boolean {
+  // The probe tells apart what only touches the cursor from what goes on past it.
+  const ranges = skipped(`${text.slice(0, at)}1${text.slice(at)}`);
+  if (ranges.some(({ from, to }) => from <= at && at < to)) return false;
+  // Math still open has no range: look for its opener in the paragraph before the cursor.
+  const before = text.slice(0, at);
+  const breaks = [...before.matchAll(/\n[ \t\r]*\n/g)];
+  const paragraph = breaks[breaks.length - 1];
+  const start = paragraph ? paragraph.index + paragraph[0].length : 0;
+  let last = start;
+  for (const { from, to } of ranges) {
+    if (to <= start || from >= at) continue;
+    if (text.slice(last, from).includes("$") || /^\\[([]$/.test(text.slice(from, to))) return false;
+    last = to;
+  }
+  return !text.slice(last, at).includes("$");
+}

@@ -15,10 +15,10 @@ import { find, findPhrases } from "./find";
 import { t } from "./i18n";
 
 const colors = HighlightStyle.define([
-  { tag: [tags.tagName, tags.atom], color: "#2747d6" },
-  { tag: [tags.keyword, tags.special(tags.variableName)], color: "#0f6b54" },
-  { tag: tags.comment, color: "#565e73", fontStyle: "italic" },
-  { tag: tags.invalid, color: "#8a1c1c" },
+  { tag: [tags.tagName, tags.atom], color: "var(--blue)" },
+  { tag: [tags.keyword, tags.special(tags.variableName)], color: "var(--green)" },
+  { tag: tags.comment, color: "var(--muted)", fontStyle: "italic" },
+  { tag: tags.invalid, color: "var(--red)" },
 ]);
 
 const latex = StreamLanguage.define(stex);

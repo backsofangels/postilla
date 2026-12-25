@@ -1,0 +1,40 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[italian]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Titolo della relazione}
+\author{Nome Cognome}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\chapter{Obiettivi}
+Che cosa è stato chiesto e perché. Il lavoro segue le convenzioni descritte in~\cite{lamport}.
+
+\chapter{Attività svolte}
+\begin{table}[ht]
+  \centering
+  \begin{tabular}{ll}
+    \toprule
+    Periodo & Attività \\
+    \midrule
+    Prima fase & Raccolta dei dati \\
+    Seconda fase & Analisi \\
+    \bottomrule
+  \end{tabular}
+  \caption{Le fasi del lavoro.}
+\end{table}
+
+\chapter{Risultati}
+La crescita osservata si descrive con $y(t) = y_0 e^{kt}$, dove $k \in \mathbb{R}$~\cite{knuth}.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}
