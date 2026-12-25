@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { $ } from "./window";
 
 export interface Author {
@@ -5,7 +6,7 @@ export interface Author {
   email: string;
 }
 
-/** The answer, kept while the window is open: without a history there is nowhere to write it. */
+/** The last answer, only to fill the dialog in: it can belong to another project, so it is never used unseen. */
 let known: Author | null = null;
 
 /** Runs `work`, asking who the user is only if Git does not know. False if the user gives up. */
@@ -16,16 +17,18 @@ export async function withAuthor(work: (author: Author | null) => Promise<unknow
       return true;
     } catch (error) {
       if (error !== "no_author") throw error;
-      // Once is enough, unless the answer was not a good one.
-      author = known !== author ? known : await askAuthor();
+      // The identity the folder already has comes first: it must not be replaced unseen.
+      author = await askAuthor(author ?? (await invoke<Author | null>("proposed_author")) ?? known);
       if (!author) return false;
       known = author;
     }
   }
 }
 
-function askAuthor() {
+function askAuthor(prefill: Author | null) {
   const dialog = $<HTMLDialogElement>("author");
+  $<HTMLInputElement>("author-name").value = prefill?.name ?? "";
+  $<HTMLInputElement>("author-email").value = prefill?.email ?? "";
   return new Promise<Author | null>((resolve) => {
     let author: Author | null = null;
     // The question can come in the middle of an operation that blocks the window.

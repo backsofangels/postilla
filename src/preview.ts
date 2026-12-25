@@ -312,7 +312,7 @@ export class Preview {
     });
   }
 
-  /** Rust asks and remembers the answer, until a project is opened again. */
+  /** Rust asks and remembers the answer, until a project is opened again, or a sync or a restore changes its files. */
   async #askTrust() {
     if (this.#asking) return;
     this.#asking = true;

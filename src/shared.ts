@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Key, t } from "./i18n";
+import { type Access, accessFor, type Account, allAccounts, askAccount, offerAccess } from "./account";
+import { GITHUB, GITLAB, needsKey, placeOf, serverOf } from "./address";
+import { type Key, language, t } from "./i18n";
+import { Projects } from "./projects";
 import { $, busy } from "./window";
 
 interface Found {
@@ -25,13 +28,34 @@ export class Shared {
   /** The last name proposed: another one in the field is the user's. */
   #proposed = "";
   #place = "";
+  #accounts: Account[] = [];
+  /** What the button of the account is for, and what goes on after it. */
+  #access: Access | undefined;
+  #afterAccess = () => {};
+  #projects = new Projects({
+    choose: (address) => this.#pick(address),
+    signIn: (server) => this.#offer(server === undefined ? undefined : { server }, () => this.#typed(false, 0)),
+  });
 
   constructor(private project: Project) {
     for (const button of document.querySelectorAll<HTMLElement>("[data-open-shared]")) {
       button.onclick = () => this.#open(button.textContent!);
     }
     this.#address.oninput = (event) => this.#typed((event as InputEvent).inputType === "insertFromPaste");
+    this.#address.onkeydown = (event) => {
+      // The list is in view: there is nothing to send.
+      if (event.key !== "Enter" || !$("shared-confirm").hidden) return;
+      event.preventDefault();
+      this.#projects.first?.focus();
+    };
     this.#name.oninput = () => this.#clear();
+    $("shared-back").onclick = () => {
+      this.#address.value = "";
+      this.#address.focus();
+      this.#typed(false, 0);
+    };
+    $("shared-access").onclick = () => this.#enter();
+    $("open-account").onclick = () => this.#openAccounts();
     $("shared-choose").onclick = () => this.#choose();
     $("shared-form").onsubmit = (event) => {
       event.preventDefault();
@@ -47,12 +71,46 @@ export class Shared {
     this.#clear();
     // Without a folder the download explains what is wrong.
     $("shared-folder").textContent = await invoke<string>("shared_folder").catch(() => "");
+    await this.#readAccounts();
     this.#dialog.showModal();
     this.#address.focus();
     this.#address.select();
+    await this.#typed(false, 0);
   }
 
-  async #typed(pasted: boolean) {
+  async #readAccounts() {
+    this.#accounts = await allAccounts();
+    const signedIn = this.#accounts.length > 0;
+    $("shared-label").textContent = t(signedIn ? "shared.search" : "shared.address");
+    $("shared-accounts").textContent =
+      this.#accounts.map(({ server, user }) => `${placeOf(server)}: ${user}`).join(", ") || t("shared.findMine");
+    $("open-account").textContent = t(signedIn ? "account.open" : "account.signIn");
+  }
+
+  /** The user can also sign out there, or change account and then close. */
+  async #openAccounts() {
+    const account = await askAccount();
+    await this.#readAccounts();
+    if (account) this.#address.focus();
+    await this.#typed(false, 0);
+  }
+
+  async #enter() {
+    const access = this.#access;
+    if (!access) return;
+    const account = await askAccount(access.server, !!access.user);
+    await this.#readAccounts();
+    if (account) this.#afterAccess();
+  }
+
+  async #pick(address: string) {
+    this.#address.value = address;
+    await this.#typed(false);
+    if (this.#address.value === address) $("shared-confirm").focus();
+  }
+
+  /** An address leads to its project. With an account, any other text searches the projects of the user. */
+  async #typed(pasted: boolean, delay?: number) {
     this.#clear();
     const address = this.#address.value;
     let found: Found | undefined;
@@ -65,12 +123,18 @@ export class Shared {
     // A later text has its own answer.
     if (address !== this.#address.value) return;
     this.#show(found);
+    if (found) return;
+    if (this.#accounts.length) this.#projects.search(this.#accounts.map(({ server }) => server), delay);
     // Whoever is typing has not finished yet.
-    if (problem && pasted && address.trim()) this.#explain(problem);
+    else if (problem && pasted && address.trim()) this.#explain(problem);
   }
 
   #show(found?: Found) {
-    $("shared-hint").hidden = !!found;
+    const signedIn = this.#accounts.length > 0;
+    this.#projects.hide();
+    $("shared-hint").hidden = !!found || signedIn;
+    $("shared-back").hidden = !found || !signedIn;
+    $("shared-confirm").hidden = !found && signedIn;
     $("shared-details").hidden = !found;
     $("shared-place").textContent = found ? t("shared.recognized", { place: found.place }) : "";
     if (!found) return;
@@ -98,17 +162,21 @@ export class Shared {
   async #run() {
     let opened: boolean | undefined;
     let problem: unknown;
+    let access: Access | undefined;
     const address = this.#address.value;
+    const server = serverOf(address);
     this.#clear();
     const work = async () => {
       try {
         this.#show(await invoke<Found>("shared_name", { address }));
         if (!(await this.project.leaveComments())) return this.#dialog.close();
         await this.project.changing(async () => {
+          // Where Postilla has the account, no other window appears.
+          $("shared-sign-in").hidden = [GITHUB, GITLAB, ...this.#accounts.map((it) => it.server)].includes(server);
           $("shared-running").hidden = false;
           $("shared-stop").focus();
           $("shared-status").textContent = t("shared.running", { place: this.#place });
-          const name = await invoke<string>("open_shared", { address, name: this.#name.value.trim() });
+          const name = await invoke<string>("open_shared", { address, name: this.#name.value.trim(), language });
           this.project.opened(name);
           opened = true;
         });
@@ -116,6 +184,7 @@ export class Shared {
         this.#dialog.close();
       } catch (error) {
         problem = error;
+        access = await accessFor(error, address);
       } finally {
         $("shared-running").hidden = true;
         $("shared-status").textContent = "";
@@ -123,7 +192,11 @@ export class Shared {
     };
     await busy(this.#dialog, work, $("shared-content"));
     // Only now: what is inert is not announced, and `busy` moves the focus.
-    if (problem) return this.#explain(problem);
+    if (problem) {
+      // Afterwards Postilla tries again by itself.
+      this.#offer(access, () => this.#run());
+      return this.#explain(problem);
+    }
     if (!opened) return;
     this.#address.value = this.#name.value = "";
     this.#show();
@@ -131,14 +204,27 @@ export class Shared {
     this.project.say(t("status.opened"));
   }
 
+  #offer(access: Access | undefined, then: () => void) {
+    this.#access = access;
+    this.#afterAccess = then;
+    offerAccess($("shared-access"), access);
+    // One main button at a time.
+    $("shared-confirm").classList.toggle("primary", !access || !!access.user);
+  }
+
   #clear() {
+    this.#offer(undefined, () => {});
     $("shared-problem").textContent = "";
     this.#address.ariaInvalid = this.#name.ariaInvalid = null;
   }
 
   #explain(error: unknown) {
-    const [key, id] = problemOf(error, this.#address.value);
-    $("shared-problem").textContent = t(key, { name: this.#name.value.trim(), place: this.#place });
+    const access = this.#access;
+    const [key, id] = problemOf(error, this.#address.value, access);
+    const place = access ? placeOf(access.server) : this.#place;
+    $("shared-problem").textContent = t(key, { name: this.#name.value.trim(), place, user: access?.user ?? "" });
+    // The button stays in view in the smallest window. The values are still there.
+    if (access) $("shared-details").hidden = true;
     $("shared-problem").classList.toggle("problem", key !== "shared.stopped");
     const target = $(id);
     target.focus();
@@ -149,16 +235,15 @@ export class Shared {
   }
 }
 
-/** Addresses that work only with a key prepared on the computer, even inside a copied command. */
-export const needsKey = (address: string) =>
-  /^(ssh:\/\/|[^\s\/:]+@[^\s:]+:)/i.test(address.trim().replace(/^git\s+clone\s+/i, ""));
-
 /** What to say about an error code, and the element that gets the focus: a field is the one to correct. */
-export function problemOf(error: unknown, address: string): [Key, string] {
+export function problemOf(error: unknown, address: string, access?: Access): [Key, string] {
   switch (error) {
     case "bad_address":
       return ["shared.badAddress", "shared-address"];
+    case "sign_in_again":
+      return ["error.sign_in_again", access ? "shared-access" : "shared-confirm"];
     case "no_access":
+      if (access) return [access.user ? "shared.wrongAccount" : "shared.needsAccount", "shared-access"];
       return [needsKey(address) ? "shared.noAccessKey" : "shared.noAccess", "shared-address"];
     case "exists":
       return ["shared.exists", "shared-name"];
@@ -171,8 +256,12 @@ export function problemOf(error: unknown, address: string): [Key, string] {
     case "io":
     case "in_use":
     case "missing":
-    case "unsafe_settings":
       return ["shared.notWritten", "shared-choose"];
+    // Of the downloaded project, or of a history around the chosen folder.
+    case "unsafe_settings":
+      return ["shared.unsafe", "shared-choose"];
+    case "old_git":
+      return ["shared.oldGit", "shared-close"];
     case "no_git":
       return ["shared.noGit", "shared-close"];
     case "stopped":

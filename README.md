@@ -22,8 +22,8 @@ Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere c
 
 - non ci sono pacchetti preparati in automatico; quelli costruiti dal codice non sono firmati e usano Git e LaTeX del computer;
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
-- un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
-- l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
+- accesso, condivisione, inviti, apertura di un progetto condiviso e sincronizzazione non sono ancora stati provati con GitHub, GitLab o un server in rete locale;
+- l'accesso dal browser non è ancora attivo: per ora si accede con una chiave personale.
 
 ## Cosa fa
 
@@ -51,8 +51,9 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 
 - Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
 - File principale e motore (pdfLaTeX, XeLaTeX, LuaLaTeX) si scelgono dal pulsante "Opzioni". LuaLaTeX è disattivato: si attiva per computer, da "Opzioni" > "Opzioni avanzate", dopo la conferma in una finestra di sistema. Le scelte del file principale e del motore sono scritte nel testo con i commenti `% !TEX root = ...` e `% !TEX program = ...`, quindi arrivano anche ai collaboratori con la sincronizzazione. Dal pannello non si può togliere `% !TEX root` da un capitolo: la riga si elimina a mano nel file.
-- Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (`biber` con `biblatex`, e LuaLaTeX se attivato), anche con modifiche ricevute a progetto aperto.
-- I programmi esterni avviati da LaTeX sono limitati alla conversione delle figure EPS, e con XeLaTeX non ne parte nessuno. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
+- Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (`biber` con `biblatex`, e LuaLaTeX se attivato). Il sì vale finché il progetto è aperto: se una sincronizzazione o il ritorno a una versione precedente cambia dei file, viene richiesto di nuovo.
+- Le figure EPS e PS non vengono convertite, per sicurezza: convertile in PDF. Per lo stesso motivo con XeLaTeX le figure PSTricks possono mancare dal PDF: Postilla lo segnala.
+- Postilla non permette a LaTeX di avviare programmi esterni. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
 - "Scarica PDF" salva una copia del PDF dove si sceglie.
 - Zoom dal 25% al 400%, con i pulsanti sopra il PDF o, quando la sezione del PDF è selezionata, con `Ctrl` (`Cmd` su macOS) e `+`, `-`, `0`. Il pulsante con la percentuale torna ad adattare le pagine alla larghezza.
@@ -61,11 +62,16 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 
 ### Versioni e collaborazione
 
-- Apertura di un progetto condiviso dal suo indirizzo, senza passare dal terminale. Il progetto deve stare su un server (`http`, `https` o `ssh`): cartelle sul computer e unità di rete non sono supportate per la sincronizzazione.
+- Accesso a GitHub, GitLab.com e ad altri server GitLab, senza passare dal terminale.
+- Apertura di un progetto condiviso dall'elenco dei propri progetti o dal suo indirizzo.
+- Condivisione di un progetto che è solo sul proprio computer: su GitHub o GitLab Postilla crea un progetto privato, su un altro server ne usa uno vuoto già esistente.
+- Inviti ai colleghi su GitHub e GitLab, con un messaggio pronto da mandare.
+- I progetti condivisi devono stare su un server (`http`, `https` o `ssh`): cartelle sul computer e unità di rete non sono supportate per la sincronizzazione.
 - Versioni con un nome, confrontabili parola per parola. Tornare a una versione precedente ne crea una nuova.
 - Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
 - Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
 - Commenti a margine con risposte, conservati fuori dai file LaTeX.
+- I nomi degli autori di versioni e commenti non sono verificati: chi scrive nel repository può usare qualsiasi nome.
 - Le righe cambiate dagli altri sono segnate a margine, con autore e data, finché non si segnano come viste. Dopo la riapertura di un progetto compaiono alla prima azione su versioni o sincronizzazione.
 
 L'interfaccia è in italiano e in inglese.
@@ -78,10 +84,8 @@ Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer 
 
 | Programma | A cosa serve | Note |
 |---|---|---|
-| [Git](https://git-scm.com/) 2.38 o successivo | Versioni e sincronizzazione | Con Git 2.28 funzionano solo le versioni |
+| [Git](https://git-scm.com/) 2.41 o successivo | Versioni e sincronizzazione | |
 | [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati |
-
-Per i file grandi (git-lfs) in un progetto con un file `.lfsconfig` serve Git 2.40 o successivo.
 
 Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
@@ -100,18 +104,26 @@ Il primo avvio compila la parte in Rust e può richiedere qualche minuto. Per il
 
 ### Aprire un progetto condiviso
 
-Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un collega, oppure quello della pagina del progetto nel browser, e si preme "Scarica e apri". Se il progetto è già sul computer, basta "Apri una cartella".
+Si preme "Apri un progetto condiviso", si incolla l'indirizzo ricevuto da un collega, oppure quello della pagina del progetto nel browser, e si preme "Scarica e apri". Dopo l'accesso a GitHub o GitLab si può anche scegliere dall'elenco dei propri progetti. Se il progetto è già sul computer, basta "Apri una cartella".
 
-Postilla usa gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
+Dove non si è fatto l'accesso da Postilla, valgono gli accessi già configurati in Git su quel computer. Se mancano, può comparire la finestra di accesso di Git: Postilla non vede la password. Gli indirizzi SSH funzionano solo con una chiave già pronta.
 
-Se la cartella del progetto contiene impostazioni di Git che Postilla non accetta per sicurezza (per esempio `include`, proxy, certificati o credenziali locali), il progetto si apre e si compila, ma non ha cronologia, commenti né sincronizzazione. Postilla lo segnala con un messaggio.
+### Accedere a GitHub e GitLab
+
+L'accesso serve per vedere l'elenco dei propri progetti, per condividerne uno su GitHub o GitLab e per invitare i colleghi. Richiede un account sul servizio e un indirizzo `https`.
+
+Per ora si usa una chiave personale, cioè un token: Postilla apre la pagina che la crea, già compilata, e la chiave si incolla nell'app. L'accesso dal browser con un codice è già scritto, ma resta spento finché Postilla non è registrata presso i due servizi. Se il computer non può conservare l'accesso, questo dura fino alla chiusura dell'app.
+
+Sugli altri server, per esempio uno in rete locale senza GitLab, gli accessi li dà chi li gestisce.
+
+Se la cartella del progetto contiene impostazioni di Git che Postilla non accetta per sicurezza (per esempio `include`, proxy, certificati o credenziali locali), o se la sua cartella `.git` contiene collegamenti o prende oggetti da un altro repository (`git clone --shared`), il progetto si apre e si compila, ma non ha cronologia, commenti né sincronizzazione. Postilla lo segnala con un messaggio quando usi una di queste funzioni.
 
 ## Come tratta il repository
 
 - Ogni versione è un commit. La storia non viene riscritta e l'invio non è mai forzato.
 - I conflitti si calcolano prima di toccare i file del progetto.
 - I file prodotti da LaTeX stanno nella cache dell'app, fuori dal progetto.
-- La cartella `.git` di un progetto ricevuto da altri può far contattare un server a Windows appena la apri in Postilla, anche se poi le sue impostazioni vengono rifiutate. Apri solo cartelle di cui ti fidi.
+- La cartella `.git` di un progetto ricevuto da altri può far contattare un server a Windows. Aprire una cartella non avvia Git: parte quando usi una funzione che ne ha bisogno (per esempio versioni, sincronizzazione o l'invio di un commento) o dai il permesso di creare il PDF, e il contatto può avvenire anche se poi le impostazioni vengono rifiutate. Apri solo cartelle di cui ti fidi.
 - I commenti sono file JSON nella cartella `postille/`, uno per messaggio. Il [formato è documentato](docs/POSTILLE.md) e leggibile da altri programmi.
 
 La corrispondenza tra le parole dell'interfaccia e le operazioni di Git è in [`docs/GIT-SENZA-GIT.md`](docs/GIT-SENZA-GIT.md).
@@ -132,7 +144,9 @@ src-tauri/src/
   compile.rs            compilazione LaTeX
   synctex.rs            dati SyncTeX: dalla riga del testo al punto del PDF e ritorno
   versions.rs           versioni e confronti
-  versions/             apertura di un progetto condiviso, sincronizzazione e conflitti
+  versions/             apertura e condivisione di un progetto, sincronizzazione e conflitti
+  accounts.rs           accesso a GitHub e GitLab
+  services.rs           richieste a GitHub e GitLab: progetti, persone, inviti
   comments.rs           commenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
 design/                 bozzetti
@@ -158,8 +172,7 @@ A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue 
 
 - Modifiche degli altri mostrate a margine
 - Varianti di un articolo
-- Accesso a GitHub e inviti dall'app
-- Condivisione di un progetto che è solo sul proprio computer
+- Accesso dal browser, con la registrazione di Postilla presso GitHub e GitLab
 
 Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).
 

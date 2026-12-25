@@ -96,3 +96,23 @@ l.101 \msg_fatal:nn {fontspec} {cannot-use-pdftex}
     ["tex.needsUnicode", "", "C:/Users/maria/AppData/Local/Programs/MiKTeX/tex/latex/fontspec/fontspec.sty", 101],
   ]);
 });
+
+test.each([
+  "eps.tex:4: Package pdftex.def Error: File `fig-eps-converted-to.pdf' not found: using draft setting.",
+  "./ps.tex:4: LaTeX Error: Unknown graphics extension: .ps.",
+])("explains a figure that is not converted: %s", (log) => {
+  expect(findProblems(log)).toMatchObject([{ key: "tex.eps", line: 4 }]);
+});
+
+test("explains the figures that Postilla says it does not convert", () => {
+  const log = "! Postilla: EPS/PS figures are not converted";
+  expect(findProblems(log)).toMatchObject([{ key: "tex.eps", file: "", notice: false }]);
+});
+
+test("says that XeLaTeX does not draw PSTricks figures", () => {
+  const loaded = "(C:/MiKTeX/tex/latex/pstricks/pstricks.sty\nPackage: pstricks 2023/01/01 v0.70";
+  const keys = (log: string) => findProblems(log).map(({ key }) => key);
+  expect(keys(`This is XeTeX, Version 3\n${loaded}`)).toEqual(["tex.pstricks"]);
+  expect(keys(`This is pdfTeX, Version 3\n${loaded}`)).toEqual([]);
+  expect(keys("This is XeTeX, Version 3\n(./main.tex)")).toEqual([]);
+});

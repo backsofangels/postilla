@@ -40,7 +40,7 @@ test("clips the ranges to what is on screen", () => {
   expect(unchecked(skipped("ab % cd\nef"), [{ from: 0, to: 5 }, { from: 8, to: 10 }])).toEqual([{ from: 3, to: 5 }]);
 });
 
-test.each(["$a$ ", "\\cite{", "\\[", "\\begin{math}", "\\(", "\\cite[", "\\url{", "\\verb|", "\\newcommand{", "\\def", "$$x$ ", "\\begin{math}\n\n"])(
+test.each(["$a$ ", "\\cite{", "\\[", "\\begin{math}", "\\(", "\\cite[", "\\url{", "\\verb|", "\\newcommand{", "\\def", "$$x$ ", "\\begin{math}\n\n", "\\url{%}$", "\\url{%}\\[", "\\url{%}$\n", "\\url{%}\\[\n", "\\url{%}$$\n", "\\url{%}\\(\n", "\\verb\\a\\$", "\\verb\\a\\\\["])(
   "reads 1 MB of %j in linear time",
   (piece) => {
     const text = piece.repeat(Math.ceil(1_000_000 / piece.length));
@@ -61,4 +61,8 @@ test("closes long groups and keeps brackets inside braces apart", () => {
 test("plainMath stands a great many paragraphs", () => {
   const text = "a\n\n".repeat(300_000);
   expect(plainMath(text, text.length)).toBe(true);
+});
+
+test("a failed search does not hide the math that closes later", () => {
+  expect(left("$a \\url{%}$ b $ c")).toBe("$a  c");
 });

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { withAuthor } from "./author";
 import { explain, type Key, language, t } from "./i18n";
-import { $, busy } from "./window";
+import { $, busy, visible } from "./window";
 
 interface Change {
   path: string;
@@ -148,8 +148,8 @@ export class Versions {
         const button = document.createElement("button");
         const name = document.createElement("strong");
         const detail = document.createElement("span");
-        name.textContent = version.message;
-        detail.textContent = byline(version);
+        name.textContent = visible(version.message);
+        detail.textContent = visible(byline(version));
         button.append(name, detail);
         button.dataset.id = version.id;
         button.onclick = () => {
@@ -185,8 +185,8 @@ export class Versions {
     $("version").hidden = !version;
     $("comparison").replaceChildren();
     if (!version) return;
-    $("version-name").textContent = version.message;
-    $("version-detail").textContent = byline(version);
+    $("version-name").textContent = visible(version.message);
+    $("version-detail").textContent = visible(byline(version));
     const withNow = this.#withNow;
     try {
       const all = await invoke<Change[]>("version_changes", { id: version.id, withNow });
@@ -236,8 +236,10 @@ export class Versions {
   }
 }
 
-function byline({ author, mine, date }: Version) {
-  return `${mine ? t("history.you") : author}, ${dates.format(new Date(date))}`;
+export function byline({ author, mine, date }: Version) {
+  const time = new Date(date);
+  // Others write the versions too: a bad date is shown as it is, and breaks nothing.
+  return `${mine ? t("history.you") : author}, ${Number.isNaN(time.getTime()) ? date : dates.format(time)}`;
 }
 
 function describe({ path, old, kind }: Change) {
@@ -272,7 +274,7 @@ function paragraph(text: string) {
 function fileChanges(id: string, withNow: boolean, change: Change, open: boolean): HTMLElement {
   const details = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = describe(change);
+  summary.textContent = visible(describe(change));
   details.append(summary);
   let asked = false;
   details.ontoggle = async () => {
@@ -295,10 +297,10 @@ function show({ binary, cut, pieces }: Comparison): HTMLElement[] {
   text.className = "text";
   for (const piece of pieces) {
     if (piece === "gap") text.append(document.createElement("hr"));
-    else if ("same" in piece) text.append(piece.same);
+    else if ("same" in piece) text.append(visible(piece.same));
     else {
       const element = document.createElement("removed" in piece ? "del" : "ins");
-      element.textContent = "removed" in piece ? piece.removed : piece.added;
+      element.textContent = visible("removed" in piece ? piece.removed : piece.added);
       text.append(element);
     }
   }

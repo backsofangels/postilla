@@ -9,15 +9,17 @@ use std::process::{Command, Output, Stdio};
 use serde::Serialize;
 
 use super::conflicts::{Conflict, Resolution};
+use super::download::clean;
 use super::{Author, Repository, check_id, folder_path, parts, refusal, stays_inside, text};
+use crate::accounts::{Login, origin};
 use crate::project::{Error, resolve};
 
 /// Someone else can send a version between our reading and our sending.
 const TRIES: usize = 3;
 
 /// Where the collaborators are.
-struct Shared {
-    remote: String,
+pub(super) struct Shared {
+    pub(super) remote: String,
     /// The user's own line of work, and the one it corresponds to.
     branch: String,
     theirs: String,
@@ -28,7 +30,7 @@ struct Shared {
 #[derive(Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Synced {
-    saved: bool,
+    pub(super) saved: bool,
     pub(super) received: Vec<String>,
     pub(super) sent: bool,
     /// What both sides changed in the same sentence, and the two versions it comes from.
@@ -40,10 +42,19 @@ pub struct Synced {
 }
 
 /// Said here, or the folder's `remote.*.uploadpack` would choose the program.
-const UPLOAD_PACK: &str = "--upload-pack=git-upload-pack";
+pub(super) const UPLOAD_PACK: &str = "--upload-pack=git-upload-pack";
+
+/// Whether the other side did not recognise the user, or does not let them in.
+fn no_access(output: &Output) -> bool {
+    matches!(problem(output), Some(Error::NoAccess))
+}
 
 /// Why the collaborators cannot be reached.
 pub(super) fn unreachable(output: &Output) -> Error {
+    problem(output).unwrap_or_else(|| refusal(output))
+}
+
+fn problem(output: &Output) -> Option<Error> {
     const ACCESS: &[&str] = &[
         "Authentication failed",
         "could not read Username",
@@ -82,30 +93,35 @@ pub(super) fn unreachable(output: &Output) -> Error {
             && DISK.iter().any(|end| line.trim_end().ends_with(end))
     };
     match () {
-        _ if has(&["transport '"]) && has(&["' not allowed"]) => Error::OnlyServers,
+        _ if has(&["transport '"]) && has(&["' not allowed"]) => Some(Error::OnlyServers),
         _ if message.lines().any(disk) && !has(&["Could not read from remote repository"]) => {
             refusal(output);
-            Error::Io
+            Some(Error::Io)
         }
-        _ if has(UNTRUSTED) => Error::Untrusted,
-        _ if has(ACCESS) => Error::NoAccess,
-        _ if has(OFFLINE) => Error::Offline,
-        _ => refusal(output),
+        _ if has(UNTRUSTED) => Some(Error::Untrusted),
+        _ if has(ACCESS) => Some(Error::NoAccess),
+        _ if has(OFFLINE) => Some(Error::Offline),
+        _ => None,
     }
 }
 
 /// An address without the name and the password it may contain.
 pub(super) fn readable(address: &str) -> String {
     // A `@` in the path must not hide where the address really leads.
+    let mut scheme = "";
     let address = match address.split_once("://") {
-        Some((_, rest)) => {
+        Some((found, rest)) => {
+            // Without encryption the user has to see it.
+            if found.eq_ignore_ascii_case("http") {
+                scheme = "http://";
+            }
             let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
             host.rsplit_once('@').map_or(host, |(_, rest)| rest).to_owned() + path
         }
         None => address.split_once('@').map_or(address, |(_, rest)| rest).to_owned(),
     };
     let address = address.split(['?', '#']).next().unwrap_or_default();
-    address.trim_end_matches('/').trim_end_matches(".git").to_owned()
+    scheme.to_owned() + address.trim_end_matches('/').trim_end_matches(".git")
 }
 
 impl Repository<'_> {
@@ -121,37 +137,150 @@ impl Repository<'_> {
         Ok(command)
     }
 
-    fn network(&self, args: &[&str]) -> Result<Output, Error> {
-        self.network.run(&mut self.online(args)?)
+    /// Runs a command that reaches `address`: as the user of Postilla there, or else as anyone on this computer.
+    pub(super) fn reach(&self, address: &str, args: &[&str], more: &[(&str, &str)]) -> Result<Output, Error> {
+        let run = |mut command: Command| self.network.run(command.envs(more.iter().copied()));
+        let server = origin(address).unwrap_or_default();
+        let (first, problem) = match self.accounts.login(&server) {
+            Ok(None) => return run(self.online(args)?),
+            Ok(Some(login)) => {
+                let output = self.network.run(&mut self.online_as(&server, &login, args, more)?)?;
+                // The settings of the user turn this address into another one, where the token is of no use.
+                if text(&output.stderr).contains("fatal: transport '") {
+                    return run(self.online(args)?);
+                }
+                // GitHub lets an app write everything but the instructions for its own robots.
+                let robots = text(&output.stdout).contains("without `workflow` scope");
+                if output.status.success() || !(robots || no_access(&output)) {
+                    return Ok(output);
+                }
+                (Some(output), Error::NoAccess)
+            }
+            Err(error) => (None, error),
+        };
+        // An organisation may let in the credentials of the computer and not Postilla. No window appears:
+        // the user has already signed in.
+        let mut command = self.online(args)?;
+        command.envs([("GCM_INTERACTIVE", "never"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")]);
+        let second = run(command)?;
+        if second.status.success() { Ok(second) } else { first.ok_or(problem) }
     }
 
-    fn shared(&self) -> Result<Shared, Error> {
+    /// The token travels in a variable and only towards `server`, for Git compares protocol, name and port.
+    /// The empty helper before ours forgets the others, or Git would tell them to keep the token or to
+    /// delete the user's password. Whatever `more` says, a server cannot send Git to a less safe protocol.
+    pub(super) fn online_as(&self, server: &str, login: &Login, args: &[&str], more: &[(&str, &str)]) -> Result<Command, Error> {
+        const HELPER: &str = "!f() { test \"$1\" = get && printf 'username=%s\\npassword=%s\\n' \
+                              \"$POSTILLA_USER\" \"$POSTILLA_TOKEN\"; }; f";
+        let none = format!("credential.{server}.helper=");
+        let ours = format!("{none}{HELPER}");
+        let verify = format!("http.{server}.sslVerify=true");
+        // Only the hooks of a push are the user's to run: no other command that holds the token starts one.
+        let hooks: &[&str] = if args.first() == Some(&"push") { &[] } else { &["-c", "core.hooksPath=/dev/null"] };
+        let mut command = self.online(&[&["-c", &none, "-c", &ours, "-c", &verify][..], hooks, args].concat())?;
+        let protocol = server.split("://").next().unwrap_or_default();
+        command
+            .envs(more.iter().copied())
+            .env("GIT_ALLOW_PROTOCOL", protocol)
+            .envs([("POSTILLA_USER", login.git_user()), ("POSTILLA_TOKEN", &login.token), ("GIT_TRACE_REDACT", "1")])
+            .env_remove("GIT_SSL_NO_VERIFY");
+        Ok(command)
+    }
+
+    fn network(&self, shared: &Shared, push: bool, args: &[&str]) -> Result<Output, Error> {
+        self.reach(&self.address(&shared.remote, push)?, args, &[])
+    }
+
+    /// Where a remote leads. Git also accepts an address in place of its name.
+    pub(super) fn address(&self, remote: &str, push: bool) -> Result<String, Error> {
+        let args: &[&str] = if push { &["remote", "get-url", "--push", "--", remote] } else { &["remote", "get-url", "--", remote] };
+        let output = self.output(args, None)?;
+        Ok(if output.status.success() { text(&output.stdout).trim().to_owned() } else { remote.to_owned() })
+    }
+
+    pub(super) fn shared(&self) -> Result<Shared, Error> {
+        let shared = self.line()?;
+        // Looking at a network folder is enough to contact it.
+        if self.network_remote {
+            return Err(Error::OnlyServers);
+        }
+        // The user is shown one place, and sending would reach them all.
+        let output = self.output(&["remote", "get-url", "--push", "--all", "--", &shared.remote], None)?;
+        if output.status.success() && text(&output.stdout).lines().count() > 1 {
+            return Err(Error::UnsafeSettings);
+        }
+        Ok(shared)
+    }
+
+    fn line(&self) -> Result<Shared, Error> {
         if self.prefix.is_none() {
             return Err(Error::NoShared);
         }
         self.check_ready()?;
         let branch = text(&self.run(&["symbolic-ref", "--short", "HEAD"])?).trim_end().to_owned();
-        let setting = |name: &str| self.setting(&format!("branch.{branch}.{name}"));
-        if let (Some(remote), Some(theirs)) = (setting("remote")?, setting("merge")?)
-            && remote != "."
-        {
-            return Ok(Shared { remote, branch, theirs, known: true });
-        }
-        let remotes = text(&self.run(&["remote"])?);
-        let mut names = remotes.lines();
-        let remote = match (names.next(), names.next()) {
-            (Some(only), None) => only,
-            _ => remotes.lines().find(|name| *name == "origin").ok_or(Error::NoShared)?,
+        let (remote, theirs) = self.chosen_remote(&branch)?;
+        let known = theirs.is_some();
+        let theirs = theirs.unwrap_or_else(|| format!("refs/heads/{branch}"));
+        let remote = match remote {
+            Some(remote) => remote,
+            None if self.run(&["remote"])?.is_empty() => return Err(Error::NoShared),
+            None => return Err(Error::Unclear),
         };
-        let theirs = format!("refs/heads/{branch}");
-        Ok(Shared { remote: remote.to_owned(), branch, theirs, known: false })
+        Ok(Shared { remote, branch, theirs, known })
+    }
+
+    /// A folder that reads from one computer and, by its own settings, sends to another, or without
+    /// encryption, is refused.
+    fn check_push_host(&self, remote: &str) -> Result<(), Error> {
+        let key = format!("remote.{remote}.pushurl");
+        let listing = super::parts(&self.run(&["config", "--show-scope", "--null", "--list"])?);
+        let own = listing.as_chunks::<2>().0.iter().any(|[scope, entry]| {
+            matches!(scope.as_str(), "local" | "worktree") && entry.split_once('\n').is_some_and(|(name, _)| name == key || name.starts_with("url."))
+        });
+        let (fetch, push) = self.addresses(remote)?;
+        let scheme = |address: &str, scheme: &str| address.to_ascii_lowercase().starts_with(scheme);
+        // An address in place of a name has nothing to compare: the settings could still rewrite it.
+        let elsewhere = fetch.is_empty() || push.is_empty() || push.iter().any(|to| {
+            fetch.iter().any(|from| {
+                super::host(from) != super::host(to) || (scheme(from, "https://") && scheme(to, "http://"))
+            })
+        });
+        if own && elsewhere { Err(Error::UnsafeSettings) } else { Ok(()) }
     }
 
     /// Where the versions go, in words the user can recognise.
     pub fn place(&self) -> Result<String, Error> {
         let remote = self.shared()?.remote;
-        let address = self.output(&["remote", "get-url", "--push", &remote], None)?;
-        Ok(readable(if address.status.success() { text(&address.stdout) } else { remote }.trim()))
+        let (fetch, push) = self.addresses(&remote)?;
+        let shown = |found: &[String]| readable(found.first().unwrap_or(&remote).trim());
+        let (fetch, push) = (shown(&fetch), shown(&push));
+        // Received from one place and sent to another: the user has to see both.
+        Ok(if fetch == push { push } else { format!("⇣ {fetch} ⇡ {push}") })
+    }
+
+    /// What a `sync` would contact: a line that names the folder and the addresses, without passwords.
+    pub fn contact(&self) -> Result<String, Error> {
+        let remote = self.shared()?.remote;
+        self.check_push_host(&remote)?;
+        let address = |push| {
+            let found = self.address(&remote, push)?;
+            Ok::<_, Error>(clean(&found).unwrap_or_else(|| readable(&found)))
+        };
+        Ok(format!("{:?} {:?} {:?}", self.folder, address(false)?, address(true)?))
+    }
+
+    /// For what the user has just set up through Postilla: no question at the first `sync`.
+    pub fn agree_to_contact(&self) {
+        // The work is done already: at worst the question comes.
+        if let Ok(contact) = self.contact() {
+            super::remember(self.remotes, contact);
+        }
+    }
+
+    /// True once `sync` changed a file, also when it then failed. Also outside the open folder: a document
+    /// can read from there.
+    pub fn touched(&self) -> bool {
+        self.touched.get()
     }
 
     /// `message` names the version with the user's changes, `joined` the one that unites them with the others.
@@ -163,7 +292,20 @@ impl Repository<'_> {
         author: Option<Author>,
     ) -> Result<Synced, Error> {
         self.network.start();
+        self.exchange_all(message, joined, resolution, author)
+    }
+
+    /// Like `sync`, but an earlier `stop` still counts.
+    pub(super) fn exchange_all(
+        &self,
+        message: &str,
+        joined: &str,
+        resolution: Option<Resolution>,
+        author: Option<Author>,
+    ) -> Result<Synced, Error> {
         let shared = self.shared()?;
+        self.check_push_host(&shared.remote)?;
+        self.refuse_lfs_elsewhere()?;
         if author.is_some() {
             self.check_author(&author)?;
             self.set_author(author)?;
@@ -232,14 +374,14 @@ impl Repository<'_> {
     fn fetch(&self, shared: &Shared) -> Result<Option<String>, Error> {
         // A partial clone would leave out the text it is about to need.
         let options = ["fetch", "-q", "--no-tags", "--no-filter", "--no-recurse-submodules", UPLOAD_PACK, "--"];
-        let output = self.network(&[&options[..], &[&shared.remote, &shared.theirs]].concat())?;
+        let output = self.network(shared, false, &[&options[..], &[&shared.remote, &shared.theirs]].concat())?;
         if output.status.success() {
             return Ok(Some(text(&self.run(&["rev-parse", "FETCH_HEAD"])?).trim_end().to_owned()));
         }
         if !text(&output.stderr).contains("couldn't find remote ref") {
             return Err(unreachable(&output));
         }
-        let lines = self.network(&["ls-remote", "-q", "--heads", UPLOAD_PACK, "--", &shared.remote])?;
+        let lines = self.network(shared, false, &["ls-remote", "-q", "--heads", UPLOAD_PACK, "--", &shared.remote])?;
         if !lines.status.success() {
             return Err(unreachable(&lines));
         }
@@ -281,6 +423,7 @@ impl Repository<'_> {
         }
         if let Some(before) = before {
             self.keep_seen(&before);
+            self.keep_received(&before, theirs);
         }
         synced.received.extend(received);
         Ok(true)
@@ -324,15 +467,20 @@ impl Repository<'_> {
         let last = self.last()?;
         // What `go_back` would write again.
         self.check_lfs_of(&last)?;
+        self.refuse_lfs_elsewhere()?;
+        let differs = !self.succeeds(&["diff-tree", "--quiet", "-r", &last, next])?;
         let args = ["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next];
         let output = self.output(&args, None)?;
         if output.status.success() {
+            self.touched.set(self.touched.get() || differs);
             return Ok(Vec::new());
         }
         // Git lists the files it refuses to replace, and then it has not touched any.
         let message = text(&output.stderr);
         let refused: Vec<_> = message.lines().filter_map(|l| l.strip_prefix('\t')).map(str::to_owned).collect();
         if refused.is_empty() {
+            // It may have stopped halfway, and `go_back` may not undo all of it.
+            self.touched.set(true);
             self.go_back(&last, next)?;
             return Err(refusal(&output));
         }
@@ -404,7 +552,8 @@ impl Repository<'_> {
             self.only_servers(&shared.remote)?;
             // Another program can have changed it since the project was opened.
             self.check_lfs_here()?;
-            let output = self.network(&["lfs", "push", "--", &shared.remote, &shared.branch])?;
+            self.refuse_lfs_elsewhere()?;
+            let output = self.network(shared, true, &["lfs", "push", "--", &shared.remote, &shared.branch])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
             }
@@ -412,7 +561,7 @@ impl Repository<'_> {
         let what = format!("{mine}:{}", shared.theirs);
         let receive = "--receive-pack=git-receive-pack";
         let options = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", receive, "--"];
-        let output = self.network(&[&options[..], &[&shared.remote, &what]].concat())?;
+        let output = self.network(shared, true, &[&options[..], &[&shared.remote, &what]].concat())?;
         if output.status.success() {
             if !shared.known {
                 self.run(&["config", "--local", &format!("branch.{}.remote", shared.branch), &shared.remote])?;
@@ -469,6 +618,51 @@ pub(super) mod tests {
     pub fn sync(project: &Project) -> Synced {
         let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
         project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
+    }
+
+    #[test]
+    fn a_received_attribute_does_not_skip_the_question() {
+        let (anna, marco) = pair();
+        anna.write(".gitattributes", "*.tex merge=union\n");
+        sync(&anna);
+        sync(&marco);
+        anna.write("main.tex", "Uno DUE tre.\n");
+        sync(&anna);
+        marco.write("main.tex", "Uno 2 tre.\n");
+        assert_eq!(sync(&marco).conflicts.len(), 1);
+    }
+
+    #[test]
+    fn does_not_send_to_more_places_than_the_one_shown() {
+        let (anna, _marco) = pair();
+        for address in ["https://one.invalid/a", "https://two.invalid/a"] {
+            anna.git(&["config", "--add", "remote.origin.pushurl", address]);
+        }
+        assert_eq!(anna.open().place(), Err(Error::UnsafeSettings));
+        assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings));
+    }
+
+    #[test]
+    fn does_not_send_to_another_computer_than_the_one_it_reads() {
+        let (anna, _marco) = pair();
+        anna.git(&["config", "remote.origin.pushurl", "https://other.invalid/a"]);
+        assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings));
+
+        let refused = |settings: &[[&str; 2]]| {
+            let (anna, _marco) = pair();
+            anna.git(&["config", "remote.origin.url", "https://one.invalid/a"]);
+            for [key, value] in settings {
+                anna.git(&["config", key, value]);
+            }
+            assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings), "{settings:?}");
+        };
+        refused(&[["url.https://other.invalid/.pushInsteadOf", "https://one.invalid/"]]);
+        refused(&[["remote.origin.pushurl", "http://one.invalid/a"]]);
+        refused(&[["url.http://one.invalid/.pushInsteadOf", "https://one.invalid/"]]);
+        refused(&[
+            ["branch.main.remote", "https://one.invalid/a"],
+            ["url.https://other.invalid/.insteadOf", "https://one.invalid/"],
+        ]);
     }
 
     #[test]
@@ -542,6 +736,38 @@ pub(super) mod tests {
             assert_eq!(anna.read(path), marco.read(path));
         }
         assert_eq!(anna.git(&["rev-parse", "HEAD"]), marco.git(&["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn tells_whether_receiving_changed_the_files() {
+        let (anna, marco) = pair();
+        let touched = |resolution| {
+            let repository = marco.open();
+            let synced = repository.sync("Modifiche", "Riuniti", resolution, Some(author("marco").unwrap())).unwrap();
+            (repository.touched(), synced)
+        };
+        // Nothing new, and only sending.
+        assert!(!touched(None).0);
+        marco.write("main.tex", "Uno di Marco.\n");
+        assert!(!touched(None).0);
+        // A fast-forward.
+        sync(&anna);
+        anna.write("capitoli/metodo.tex", "Altro metodo.\n");
+        sync(&anna);
+        assert!(touched(None).0);
+        // A conflict changes nothing, settling it does.
+        sync(&anna);
+        anna.write("main.tex", "Uno di Anna.\n");
+        sync(&anna);
+        marco.write("main.tex", "Uno ancora di Marco.\n");
+        let (changed, stopped) = touched(None);
+        assert!(!changed);
+        let [mine, theirs] = stopped.between.unwrap();
+        let picks = serde_json::json!([{ "path": "main.tex", "picks": ["theirs"] }]);
+        let chosen = serde_json::json!({ "mine": mine, "theirs": theirs, "picks": picks });
+        let (changed, _) = touched(Some(serde_json::from_value(chosen).unwrap()));
+        assert!(changed);
+        assert_eq!(marco.read("main.tex").unwrap(), "Uno di Anna.\n");
     }
 
     #[test]
@@ -763,7 +989,8 @@ pub(super) mod tests {
         for key in ["remote.origin.receivepack", "remote.origin.uploadpack", "core.sshCommand", "merge.x.driver"] {
             marco.git(&["config", key, &touch(key)]);
         }
-        marco.write(".git/info/attributes", "*.tex merge=x\n");
+        // `.git/info/attributes` with this would be refused on opening.
+        marco.write(".gitattributes", "*.tex merge=x\n");
         anna.write("main.tex", "uno\n\ndue\n\ntre\n");
         anna.save("Righe");
         sync(&anna);
@@ -782,7 +1009,7 @@ pub(super) mod tests {
     #[test]
     fn explains_what_does_not_correspond() {
         let alone = Project::started();
-        assert_eq!(alone.open().place().unwrap_err(), Error::NoShared);
+        assert_eq!(alone.open().sharing().unwrap_err(), Error::NoShared);
 
         let (anna, marco) = pair();
         marco.git(&["checkout", "-q", "-b", "master"]);
@@ -836,6 +1063,11 @@ pub(super) mod tests {
         assert_eq!(readable("https://example.org/@github.com/articolo"), "example.org/@github.com/articolo");
         assert_eq!(readable("git@example.org:x@github.com/articolo"), "example.org:x@github.com/articolo");
         assert_eq!(readable("git@example.org:x@github.com"), "example.org:x@github.com");
+        assert_eq!(readable("HTTP://anna@example.org/a.git"), "http://example.org/a");
+        let project = Project::started();
+        project.git(&["remote", "add", "origin", "http://example.invalid/a.git"]);
+        project.git(&["remote", "set-url", "--push", "origin", "https://example.invalid/a.git"]);
+        assert_eq!(project.open().place().unwrap(), "⇣ http://example.invalid/a ⇡ example.invalid/a");
     }
 
     #[test]

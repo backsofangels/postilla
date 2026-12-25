@@ -66,18 +66,22 @@ export function after(text: string, at: number): number {
   return at + sticky(/[ \t]*(?:(?:%[^\r\n]*)?\r?\n[ \t]*)?/y, text, at)![0].length;
 }
 
-/** Where the math that `close` ends does, or -1. Openers found on a failed way are added to `hopeless`. */
-function find(text: string, from: number, close: string, limit: number, hopeless?: Set<number>): number {
-  const openers: number[] = [];
+/** The bit of each closing sign in what `find` has already walked. */
+const WALKED: Record<string, number> = { $: 1, $$: 2, "\\]": 4, "\\)": 8 };
+
+/**
+ * Where the math that `close` ends does, or -1. A search depends only on where it is, and a
+ * successful one is never walked again: meeting `walked` means failing the same way, so all is read once.
+ */
+function find(text: string, from: number, close: string, limit: number, walked: Uint8Array): number {
+  const bit = WALKED[close];
   for (let i = from; i < limit; i++) {
     if (text.startsWith(close, i)) return i + close.length;
-    if (text[i] === "\\") {
-      if (text[i + 1] === "[" || text[i + 1] === "(") openers.push(i);
-      i++;
-    } else if (text[i] === "%") i = lineEnd(text, i) - 1;
+    if (walked[i] & bit) return -1;
+    walked[i] |= bit;
+    if (text[i] === "\\") i++;
+    else if (text[i] === "%") i = lineEnd(text, i) - 1;
   }
-  // They would read the same way to the same limit.
-  for (const at of openers) if (text[at + 1] === text[from - 1]) hopeless?.add(at);
   return -1;
 }
 
@@ -141,7 +145,7 @@ export function skipped(text: string): Range[] {
   const found: Range[] = [];
   let hasClass = false;
   let began = false;
-  const hopeless = new Set<number>();
+  const walked = new Uint8Array(text.length);
   const add = (from: number, to: number, raw: boolean) => {
     found.push({ from, to, raw });
     return to;
@@ -152,9 +156,9 @@ export function skipped(text: string): Range[] {
     const match = sticky(/\\([a-zA-Z@]+)\*?/y, text, from);
     if (!match) {
       const next = text[from + 1] ?? "";
-      if ((next === "[" || next === "(") && !hopeless.has(from)) {
+      if ((next === "[" || next === "(") ) {
         const close = next === "[" ? "\\]" : "\\)";
-        const end = find(text, from + 2, close, paragraphEnd(text, from), hopeless);
+        const end = find(text, from + 2, close, paragraphEnd(text, from), walked);
         if (end >= 0) return add(from, end, true);
       }
       // An accent stays in its word.
@@ -249,7 +253,7 @@ export function skipped(text: string): Range[] {
     if (text[i] === "%") i = add(i, lineEnd(text, i), true);
     else if (text[i] === "$") {
       const sign = text[i + 1] === "$" ? "$$" : "$";
-      const end = find(text, i + sign.length, sign, paragraphEnd(text, i));
+      const end = find(text, i + sign.length, sign, paragraphEnd(text, i), walked);
       i = end < 0 ? i + sign.length : add(i, end, true);
     } else i = command(i);
   }

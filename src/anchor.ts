@@ -16,6 +16,12 @@ const CONTEXT = 60;
 /** Less than this can be anywhere. */
 const ENOUGH = 12;
 const LONGEST = 5000;
+/** A word found more times than this is not worth comparing one by one. */
+const OCCURRENCES = 1000;
+/** Given by `places` after the last one it looks at, when there are more. */
+const CUT = -1;
+/** Longer words are searched by their start: `indexOf` with a long one can be quadratic. */
+const HEAD = 60;
 
 export function anchorAt(text: string, from: number, to: number): Anchor {
   return {
@@ -25,15 +31,30 @@ export function anchorAt(text: string, from: number, to: number): Anchor {
   };
 }
 
-/** Finds the words again. If they changed, the place between what was around them. Nothing if that changed too. */
-export function locate(text: string, { before, quote, after }: Anchor): Position | undefined {
+/**
+ * Finds the words again. If they changed, the place between what was around them. Nothing if that changed too,
+ * or if `until`, a time of `performance.now()`, has passed.
+ */
+export function locate(text: string, anchor: Anchor, until = Infinity): Position | undefined {
+  if (performance.now() >= until) return undefined;
+  const { quote } = anchor;
+  // Other programs write comments too: longer context than ours is not compared.
+  const before = anchor.before.slice(-CONTEXT);
+  const after = anchor.after.slice(0, CONTEXT);
+  // Unchanged surroundings are found at once, however common the words are.
+  const whole = quote && (before || after) ? places(text, before + quote + after, until).next().value : undefined;
+  if (whole !== undefined && whole !== CUT) return { from: whole + before.length, to: whole + before.length + quote.length, found: true };
   let best: Position | undefined;
   let score = -1;
-  for (let from = text.indexOf(quote); quote && from >= 0; from = text.indexOf(quote, from + 1)) {
+  for (const from of places(text, quote, until)) {
+    // Also a search cut short.
+    if (from === CUT) return undefined;
     const to = from + quote.length;
     const near = sameEnd(text.slice(Math.max(0, from - CONTEXT), from), before) + sameStart(text.slice(to, to + CONTEXT), after);
     if (near > score) [best, score] = [{ from, to, found: true }, near];
   }
+  // A search cut short could point at the wrong words.
+  if (performance.now() >= until) return undefined;
   const start = only(text, before);
   const end = only(text, after);
   const from = start === undefined ? end : start + before.length;
@@ -42,6 +63,19 @@ export function locate(text: string, { before, quote, after }: Anchor): Position
   if (from === undefined) return undefined;
   const to = end !== undefined && end >= from && end - from <= LONGEST ? end : from;
   return { from, to, found: false };
+}
+
+/** Where the words are, among the first places where they start. */
+function* places(text: string, words: string, until: number) {
+  const head = words.slice(0, HEAD);
+  let left = OCCURRENCES;
+  for (let at = text.indexOf(head); words && at >= 0 && performance.now() < until; at = text.indexOf(head, at + 1)) {
+    if (left-- === 0) {
+      yield CUT;
+      return;
+    }
+    if (text.startsWith(words, at)) yield at;
+  }
 }
 
 /** Where the words are, if they are in one place only. */

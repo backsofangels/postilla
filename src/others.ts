@@ -2,6 +2,7 @@ import { type Extension, RangeSetBuilder, StateEffect, StateField, type Text } f
 import { EditorView, gutter, GutterMarker } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { language, t } from "./i18n";
+import { visible } from "./window";
 
 /** Lines of the file on disk, counted from 1, both included. */
 interface Place {
@@ -14,6 +15,8 @@ interface Place {
 interface Changes {
   files: string[];
   places: Place[];
+  /** There are older changes, not looked at. */
+  more?: boolean;
 }
 
 export interface Mark {
@@ -29,7 +32,7 @@ interface Project {
   /** While true, the files are being replaced and nothing may read them. */
   blocked: () => boolean;
   /** The files changed by others. */
-  listed: (files: string[]) => void;
+  listed: (files: string[], more: boolean) => void;
   /** What to say about the line of the cursor. */
   here: (text: string) => void;
 }
@@ -45,7 +48,7 @@ export function marksOf(places: Place[], doc: Text): Mark[] {
     return {
       from: line(from).from,
       to: line(Math.max(from, to)).to,
-      title: t("others.here", { who: author, date: Number.isNaN(time.getTime()) ? date : dates.format(time) }),
+      title: t("others.here", { who: visible(author), date: Number.isNaN(time.getTime()) ? date : dates.format(time) }),
     };
   });
 }
@@ -172,12 +175,12 @@ export class Others {
     if (this.#again || request !== this.#request) return;
     const view = this.project.view();
     if (this.project.file() !== file || (file && view.state.doc !== doc)) return later();
-    this.#list(found.files);
+    this.#list(found.files, found.more);
     if (file) view.dispatch({ effects: setMarks.of(marksOf(found.places, view.state.doc)) });
   }
 
-  #list(files: string[]) {
+  #list(files: string[], more = false) {
     this.files = new Set(files);
-    this.project.listed(files);
+    this.project.listed(files, more);
   }
 }

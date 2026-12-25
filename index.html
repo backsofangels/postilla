@@ -39,6 +39,7 @@
         <button data-open-shared data-t="shared.openAnother"></button>
         <button id="open-history" data-t="history.title"></button>
         <button id="open-save" data-t="save.open"></button>
+        <button id="open-share" class="primary" data-t="share.open" hidden></button>
         <button id="open-sync" class="primary" data-t="sync.open"></button>
       </header>
       <nav data-t-label="nav.label">
@@ -55,6 +56,7 @@
         </div>
         <ul id="files"></ul>
         <p id="comments-unread"></p>
+        <p id="comments-names" data-t="comments.namesUnverified" hidden></p>
         <p id="others-files"></p>
         <p id="others-here" role="status"></p>
         <div id="outline" hidden>
@@ -202,6 +204,7 @@
         <button id="more-versions" data-t="history.more" hidden></button>
       </nav>
       <main>
+        <p data-t="history.namesUnverified"></p>
         <p id="history-status" role="status"></p>
         <div id="version" hidden>
           <div class="heading">
@@ -227,7 +230,10 @@
           <h2 id="sync-title" data-t="sync.open"></h2>
           <button id="sync-close" data-close data-t="panel.close"></button>
         </div>
-        <p id="sync-place"></p>
+        <div class="heading">
+          <p id="sync-place"></p>
+          <button id="open-invite" data-t="invite.open"></button>
+        </div>
         <form id="sync-form">
           <div id="sync-fields">
             <p data-t="sync.explain"></p>
@@ -241,6 +247,7 @@
         </form>
       </div>
       <p id="sync-status" role="status"></p>
+      <button id="sync-access" hidden></button>
       <button id="sync-stop" data-t="sync.stop" hidden></button>
     </dialog>
 
@@ -264,10 +271,17 @@
           <button id="shared-close" data-close data-t="panel.close"></button>
         </div>
         <form id="shared-form">
-          <label for="shared-address" data-t="shared.address"></label>
+          <label id="shared-label" for="shared-address" data-t="shared.address"></label>
           <input id="shared-address" required pattern=".*\S.*" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="shared-hint shared-problem" data-t-placeholder="shared.example" />
           <p id="shared-hint" data-t="shared.hint"></p>
-          <p id="shared-place" role="status"></p>
+          <p id="shared-listing" role="status"></p>
+          <button id="shared-retry" type="button" data-t="account.retry" hidden></button>
+          <ul id="shared-projects" data-t-label="shared.mine" hidden></ul>
+          <button id="shared-more" type="button" data-t="shared.more" hidden></button>
+          <div class="heading">
+            <p id="shared-place" role="status"></p>
+            <button id="shared-back" type="button" data-t="shared.back" hidden></button>
+          </div>
           <div id="shared-details" hidden>
             <label for="shared-name" data-t="shared.name"></label>
             <input id="shared-name" autocomplete="off" spellcheck="false" aria-describedby="shared-problem" />
@@ -280,8 +294,13 @@
             </div>
           </div>
           <p id="shared-problem" role="alert"></p>
+          <button id="shared-access" type="button" hidden></button>
           <button id="shared-confirm" class="primary" data-t="shared.confirm"></button>
         </form>
+        <div class="already">
+          <span id="shared-accounts" data-t="shared.findMine"></span>
+          <button id="open-account" data-t="account.signIn" aria-describedby="shared-accounts"></button>
+        </div>
         <div class="already">
           <span data-t="shared.already"></span>
           <button data-open-folder data-t="folder.open"></button>
@@ -349,6 +368,116 @@
       </select>
       <div id="palette-grid"></div>
       <p id="palette-note" role="status"></p>
+    </dialog>
+
+    <dialog id="share" class="panel" aria-labelledby="share-title">
+      <div id="share-content">
+        <div class="heading">
+          <h2 id="share-title" data-t="share.title"></h2>
+          <button id="share-close" data-close data-t="panel.close"></button>
+        </div>
+        <form id="share-form">
+          <div id="share-fields">
+            <p id="share-explain" data-t="share.explain"></p>
+            <label for="share-where" data-t="share.where"></label>
+            <select id="share-where" aria-describedby="share-where-hint"></select>
+            <p id="share-where-hint" class="aside"></p>
+            <div id="share-online">
+              <label for="share-name" data-t="share.name"></label>
+              <input id="share-name" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="share-problem" />
+            </div>
+            <div id="share-server" hidden>
+              <label for="share-address" data-t="share.address"></label>
+              <input id="share-address" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="share-problem" data-t-placeholder="share.addressExample" />
+            </div>
+            <p data-t="share.everything"></p>
+            <details id="share-new" hidden>
+              <summary id="share-new-title"></summary>
+              <ul id="share-files"></ul>
+            </details>
+          </div>
+          <p id="share-problem" role="alert"></p>
+          <button id="share-confirm" class="primary" data-t="share.open"></button>
+        </form>
+      </div>
+      <p id="share-status" role="status"></p>
+      <div id="share-running" hidden>
+        <progress aria-labelledby="share-status"></progress>
+        <p id="share-sign-in" data-t="shared.signIn" hidden></p>
+        <button id="share-stop" data-t="sync.stop" aria-describedby="share-status share-sign-in"></button>
+      </div>
+    </dialog>
+
+    <dialog id="invite" class="panel" aria-labelledby="invite-title">
+      <div class="heading">
+        <h2 id="invite-title" data-t="invite.title"></h2>
+        <button id="invite-close" data-close data-t="panel.close"></button>
+      </div>
+      <p id="invite-status" class="done" role="status"></p>
+      <p id="invite-check" role="status"></p>
+      <p id="invite-server" data-t="invite.server" hidden></p>
+      <form id="invite-form">
+        <label id="invite-label" for="invite-who"></label>
+        <input id="invite-who" required pattern=".*\S.*" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="invite-hint invite-problem" />
+        <p id="invite-hint" class="aside"></p>
+        <div id="invite-person" hidden>
+          <p id="invite-found" role="status"></p>
+          <p id="invite-power"></p>
+        </div>
+        <p id="invite-problem" class="problem" role="alert"></p>
+        <button id="invite-confirm" class="primary"></button>
+      </form>
+      <details id="invite-letter">
+        <summary id="invite-letter-title"></summary>
+        <textarea id="invite-message" rows="7" aria-labelledby="invite-letter-title"></textarea>
+        <button id="invite-copy" data-t="invite.copy"></button>
+        <p id="invite-copied" role="status"></p>
+      </details>
+      <button id="invite-another" data-t="invite.another" hidden></button>
+    </dialog>
+
+    <dialog id="account" class="panel" aria-labelledby="account-title">
+      <div class="heading">
+        <h2 id="account-title"></h2>
+        <button id="account-close" data-close data-t="panel.close"></button>
+      </div>
+      <div id="account-list">
+        <p data-t="account.why"></p>
+        <ul id="account-services"></ul>
+      </div>
+      <form id="account-other" hidden>
+        <label for="account-host" data-t="account.host"></label>
+        <input id="account-host" required pattern=".*\S.*" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="account-host-hint account-problem" data-t-placeholder="account.hostExample" />
+        <p id="account-host-hint" class="aside" data-t="account.hostHint"></p>
+        <button class="primary" data-t="author.confirm"></button>
+      </form>
+      <div id="account-code-view" hidden>
+        <ol>
+          <li><span data-t="account.stepCopy"></span> <strong id="account-code"></strong></li>
+          <li id="account-step-confirm"></li>
+          <li data-t="account.stepBack"></li>
+        </ol>
+        <button id="account-open" class="primary"></button>
+      </div>
+      <form id="account-key-view" hidden>
+        <p data-t="account.keyWhy"></p>
+        <ol>
+          <li><span id="account-key-open-step"></span> <button id="account-key-open" type="button" class="primary"></button></li>
+          <li id="account-key-create-step"></li>
+          <li>
+            <label for="account-key" data-t="account.key"></label>
+            <input id="account-key" type="password" required autocomplete="off" aria-describedby="account-problem" />
+          </li>
+        </ol>
+        <button id="account-key-confirm" data-t="author.confirm"></button>
+      </form>
+      <p id="account-status" role="status"></p>
+      <progress id="account-waiting" aria-labelledby="account-status" hidden></progress>
+      <p id="account-problem" role="alert"></p>
+      <button id="account-again" class="primary" hidden></button>
+      <p id="account-switch" data-t="account.switch" hidden></p>
+      <p id="account-no-account" hidden></p>
+      <p id="account-scope" class="aside" hidden></p>
     </dialog>
 
     <dialog id="author" class="panel" aria-labelledby="author-title">
