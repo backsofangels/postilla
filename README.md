@@ -41,6 +41,8 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Ricerca e sostituzione nel file (`Ctrl+F`) e in tutto il progetto (`Ctrl+Shift+F`).
 - Suggerimenti per comandi, ambienti, etichette, file e citazioni. Le citazioni si trovano anche per autore o titolo.
 - Creazione, rinomina ed eliminazione dei file. Quelli eliminati vanno nel cestino del sistema.
+- Indice del documento, con il conteggio approssimativo delle parole.
+- Controllo ortografico in italiano e in inglese, solo su Windows, con i dizionari del sistema.
 
 ### PDF
 
@@ -49,6 +51,8 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (`biber` con `biblatex`, e LuaLaTeX se attivato), anche con modifiche ricevute a progetto aperto.
 - I programmi esterni avviati da LaTeX sono limitati alla conversione delle figure EPS, e con XeLaTeX non ne parte nessuno. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
+- "Scarica PDF" salva una copia del PDF dove si sceglie.
+- Zoom dal 25% al 400%, con i pulsanti sopra il PDF o, quando la sezione del PDF è selezionata, con `Ctrl` (`Cmd` su macOS) e `+`, `-`, `0`. Il pulsante con la percentuale torna ad adattare le pagine alla larghezza.
 - Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Dal preambolo il riquadro può evidenziare uno spazio vuoto.
 - Dal PDF al testo: un doppio clic su un punto del PDF porta alla riga da cui viene. Da tastiera, con il PDF selezionato, `Invio` fa lo stesso per ciò che si vede al centro.
 

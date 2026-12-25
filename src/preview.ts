@@ -23,7 +23,11 @@ const LONG = 8000;
 
 /** The PDF next to the text: compiles, shows the result and explains the errors. */
 export class Preview {
-  #pdf = new PdfView($("pdf-pages") as HTMLDivElement, (point) => this.#find(point));
+  #pdf = new PdfView(
+    $("pdf-pages") as HTMLDivElement,
+    (point) => this.#find(point),
+    () => this.#showZoom(),
+  );
   /** The document in view, and whether its PDF came from a run without errors. */
   #main = "";
   #shown: "none" | "partial" | "good" = "none";
@@ -48,6 +52,8 @@ export class Preview {
   #waiting = "";
   /** While the dialog that asks for it is open. */
   #asking = false;
+  /** While the dialog that saves the PDF is open. */
+  #downloading = false;
 
   constructor(
     private openAt: (path: string, line: number) => void,
@@ -58,6 +64,19 @@ export class Preview {
       this.#again = false;
       invoke("stop_compile");
     };
+    $("pdf-download").onclick = () => this.#download();
+    $("pdf-zoom-out").onclick = () => this.#zoomBy(-1);
+    $("pdf-zoom-in").onclick = () => this.#zoomBy(1);
+    $("pdf-fit").onclick = () => this.#fit();
+    $("pdf-pages").closest("section")!.addEventListener("keydown", (event) => {
+      const { key, ctrlKey, metaKey, altKey } = event;
+      if (!(ctrlKey || metaKey) || altKey || !this.hasPdf) return;
+      if (key === "+" || key === "=") this.#zoomBy(1);
+      else if (key === "-") this.#zoomBy(-1);
+      else if (key === "0") this.#fit();
+      else return;
+      event.preventDefault();
+    });
     this.#showEmpty();
   }
 
@@ -125,7 +144,47 @@ export class Preview {
 
   #show(shown: "none" | "partial" | "good") {
     this.#shown = shown;
+    $("pdf-download").hidden = $("zoom").hidden = shown === "none";
     this.shownChanged();
+  }
+
+  async #download() {
+    if (this.#downloading) return;
+    this.#downloading = true;
+    const project = this.#project;
+    try {
+      const file = await invoke<string | null>("save_pdf");
+      if (file && project === this.#project) this.#note(t("pdf.downloaded", { file }));
+    } catch (error) {
+      if (project === this.#project) this.#note(explain(error));
+    } finally {
+      this.#downloading = false;
+    }
+  }
+
+  #zoomBy(direction: 1 | -1) {
+    if (this.#pdf.zoomBy(direction)) this.#sayZoom();
+  }
+
+  #fit() {
+    this.#pdf.fit();
+    this.#sayZoom();
+  }
+
+  /** Only after the user zooms: compiling and resizing stay silent. */
+  #sayZoom() {
+    const zoom = this.#pdf.zoom;
+    if (zoom) this.#note(t("zoom.level", { n: String(zoom.percent) }), true);
+  }
+
+  #showZoom() {
+    const zoom = this.#pdf.zoom;
+    if (!zoom) return;
+    const n = String(zoom.percent);
+    $("pdf-fit").textContent = `${n}%`;
+    $("pdf-fit").ariaLabel = t("zoom.fit", { n });
+    $("pdf-zoom-out").ariaDisabled = String(!zoom.canZoomOut);
+    $("pdf-zoom-in").ariaDisabled = String(!zoom.canZoomIn);
   }
 
   /** Compiles only if `path` belongs to another document than the one in view, or that one is old. */
@@ -182,6 +241,7 @@ export class Preview {
     this.forget();
     this.#show("none");
     this.#pdf.clear();
+    this.#pdf.fit();
     this.#showEmpty();
   }
 
