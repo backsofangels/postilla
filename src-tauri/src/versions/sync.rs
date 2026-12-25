@@ -9,6 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde::Serialize;
 
 use super::conflicts::{Conflict, Resolution};
+use super::download::clean;
 use super::{Author, Repository, check_id, folder_path, parts, refusal, stays_inside, text};
 use crate::accounts::{Login, origin};
 use crate::project::{Error, resolve};
@@ -255,6 +256,25 @@ impl Repository<'_> {
         let (fetch, push) = (shown(&fetch), shown(&push));
         // Received from one place and sent to another: the user has to see both.
         Ok(if fetch == push { push } else { format!("⇣ {fetch} ⇡ {push}") })
+    }
+
+    /// What a `sync` would contact: a line that names the folder and the addresses, without passwords.
+    pub fn contact(&self) -> Result<String, Error> {
+        let remote = self.shared()?.remote;
+        self.check_push_host(&remote)?;
+        let address = |push| {
+            let found = self.address(&remote, push)?;
+            Ok::<_, Error>(clean(&found).unwrap_or_else(|| readable(&found)))
+        };
+        Ok(format!("{:?} {:?} {:?}", self.folder, address(false)?, address(true)?))
+    }
+
+    /// For what the user has just set up through Postilla: no question at the first `sync`.
+    pub fn agree_to_contact(&self) {
+        // The work is done already: at worst the question comes.
+        if let Ok(contact) = self.contact() {
+            super::remember(self.remotes, contact);
+        }
     }
 
     /// True once `sync` changed a file, also when it then failed. Also outside the open folder: a document

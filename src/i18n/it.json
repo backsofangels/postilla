@@ -460,6 +460,8 @@
   "native.linkConfirm": "Invia",
   "native.share": "Creo su {server}, con l'account {user}, un progetto privato di nome «{name}» e ci invio il testo?",
   "native.shareConfirm": "Crea e invia",
+  "native.sync": "Contatto {place} per scambiare le versioni di questa cartella. Continua solo se lo conosci.",
+  "native.syncConfirm": "Contatta",
   "native.invite": "Do a {who} l'accesso al progetto {path} su {server}?",
   "native.inviteConfirm": "Invita"
 }

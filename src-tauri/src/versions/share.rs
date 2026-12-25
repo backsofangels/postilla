@@ -198,7 +198,9 @@ impl Repository<'_> {
             self.run(&["remote", "remove", "origin"])?;
             return Err(shared.err().unwrap_or(Error::UnsafeSettings));
         }
-        self.forget_pending()
+        self.forget_pending()?;
+        self.agree_to_contact();
+        Ok(())
     }
 
     fn first_exchange(&self, message: &str, joined: &str, saved: bool) -> Result<Synced, Error> {
@@ -320,6 +322,7 @@ mod tests {
             assert_eq!(anna.messages(), ["Prima versione"]);
             assert!(server.api().projects.iter().any(|project| project.path == "anna/articolo" && project.private));
 
+            assert!(anna.versions.agreed(&anna.open().contact().unwrap()));
             let sharing = anna.open().sharing().unwrap();
             assert_eq!((sharing.address.as_str(), sharing.user.as_deref()), (&*address, Some("anna")));
             let marco = Arc::new(signed_in("marco", &github, &gitlab));
@@ -424,7 +427,7 @@ mod tests {
             for path in ["../../user/anna/articolo", "anna/../articolo", "anna/articolo/.."] {
                 // Whoever prepared the folder wrote this.
                 anna.git(&["config", "remote.origin.url", &format!("git@{name}:{path}")]);
-                let sharing = anna.open().sharing().unwrap();
+            let sharing = anna.open().sharing().unwrap();
                 assert_eq!(sharing.path, path);
                 server.api().log.clear();
                 assert_eq!(service.invite(&login.token, &login.user, &sharing.path, "marco"), Err(Error::BadAddress));

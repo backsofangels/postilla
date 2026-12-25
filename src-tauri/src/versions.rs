@@ -62,6 +62,8 @@ pub struct Versions {
     /// Its own, so that a time limit never stops a synchronisation.
     search: Runner,
     entered: Mutex<Entered>,
+    /// The folders and addresses the user agreed to exchange with, one in each line.
+    remotes: Mutex<Entered>,
     /// Of the installed Git, asked once.
     version: OnceLock<(u32, u32)>,
     /// How many times a folder was opened.
@@ -91,6 +93,7 @@ pub struct Repository<'a> {
     search: Option<&'a Runner>,
     version: (u32, u32),
     entered: &'a Mutex<Entered>,
+    remotes: &'a Mutex<Entered>,
     accounts: &'a Accounts,
     _turn: MutexGuard<'a, ()>,
 }
@@ -162,11 +165,22 @@ impl Versions {
 
     /// `folder` is the app's own, for what has to last after closing.
     pub fn remember_in(&self, folder: &Path) {
-        let file = folder.join("authors");
-        let mut entered = self.entered.lock().unwrap_or_else(PoisonError::into_inner);
-        let saved = fs::read_to_string(&file).unwrap_or_default();
-        entered.pairs.extend(saved.lines().map(str::to_owned));
-        entered.file = Some(file);
+        for (memory, name) in [(&self.entered, "authors"), (&self.remotes, "remotes")] {
+            let file = folder.join(name);
+            let mut entered = memory.lock().unwrap_or_else(PoisonError::into_inner);
+            let saved = fs::read_to_string(&file).unwrap_or_default();
+            entered.pairs.extend(saved.lines().map(str::to_owned));
+            entered.file = Some(file);
+        }
+    }
+
+    /// Whether the user already agreed to what `Repository::contact` describes.
+    pub fn agreed(&self, contact: &str) -> bool {
+        self.remotes.lock().unwrap_or_else(PoisonError::into_inner).pairs.contains(contact)
+    }
+
+    pub fn agree(&self, contact: String) {
+        remember(&self.remotes, contact);
     }
 
     pub fn stop(&self) {
@@ -214,7 +228,7 @@ impl Versions {
         let (folder, network, safe) = (plain(root), &self.network, Vec::new());
         let (prefix, network_remote) = (None, false);
         refuse_network_names(root)?;
-        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version: (0, 0), entered: &self.entered, accounts: &self.accounts, _turn: turn };
+        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version: (0, 0), entered: &self.entered, remotes: &self.remotes, accounts: &self.accounts, _turn: turn };
         repository.version = match self.version.get() {
             Some(version) => *version,
             None => {
@@ -264,6 +278,18 @@ impl Versions {
         let up = repository.prefix.as_deref().unwrap_or_default().matches('/').count();
         check_nested(root.ancestors().nth(up).unwrap_or(root))?;
         Ok(repository)
+    }
+}
+
+fn remember(memory: &Mutex<Entered>, line: String) {
+    let mut entered = memory.lock().unwrap_or_else(PoisonError::into_inner);
+    if entered.pairs.insert(line)
+        && let Some(file) = &entered.file
+    {
+        let list: Vec<_> = entered.pairs.iter().map(String::as_str).collect();
+        // Not remembered only means asked again.
+        let _ = file.parent().map(fs::create_dir_all);
+        let _ = fs::write(file, list.join("\n"));
     }
 }
 
@@ -1168,15 +1194,7 @@ impl Repository<'_> {
         if let Some(Author { name, email }) = author {
             self.run(&["config", "--local", "user.name", name.trim()])?;
             self.run(&["config", "--local", "user.email", email.trim()])?;
-            let mut entered = self.entered.lock().unwrap_or_else(PoisonError::into_inner);
-            if entered.pairs.insert(format!("{}\0{}", name.trim(), email.trim()))
-                && let Some(file) = &entered.file
-            {
-                let list: Vec<_> = entered.pairs.iter().map(String::as_str).collect();
-                // Not remembered only means asked again.
-                let _ = file.parent().map(fs::create_dir_all);
-                let _ = fs::write(file, list.join("\n"));
-            }
+            remember(self.entered, format!("{}\0{}", name.trim(), email.trim()));
         }
         Ok(())
     }
@@ -1465,7 +1483,7 @@ fn read_comparison(output: &str) -> Comparison {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tempfile::TempDir;
 

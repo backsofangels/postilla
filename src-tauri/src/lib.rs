@@ -188,6 +188,7 @@ fn open_shared(
     root: State<Root>,
     folder: State<SharedFolder>,
     downloads: State<Downloads>,
+    versions: State<Versions>,
     address: &str,
     name: &str,
     // shortcut: optional until the web side sends it; then make it required.
@@ -197,7 +198,12 @@ fn open_shared(
     if !confirm(window, question, yes, no) {
         return Err(Error::Stopped);
     }
-    root.open_with(downloads.download(&folder.get(&app)?, address, name)?, true)
+    let name = root.open_with(downloads.download(&folder.get(&app)?, address, name)?, true)?;
+    // The user has just agreed to this address.
+    if let Ok(repository) = root.get().and_then(|folder| versions.open(&folder)) {
+        repository.agree_to_contact();
+    }
+    Ok(name)
 }
 
 /// Creates a project from a template in the folder of the shared projects and opens it. Returns its name.
@@ -355,6 +361,7 @@ const HOST: [&str; 3] = ["native.host", "native.hostConfirm", "files.keep"];
 const LINK: [&str; 3] = ["native.link", "native.linkConfirm", "files.keep"];
 const LINK_HTTP: [&str; 3] = ["native.linkHttp", "native.linkConfirm", "files.keep"];
 const SHARE: [&str; 3] = ["native.share", "native.shareConfirm", "files.keep"];
+const SYNC: [&str; 3] = ["native.sync", "native.syncConfirm", "files.keep"];
 const INVITE: [&str; 3] = ["native.invite", "native.inviteConfirm", "files.keep"];
 
 /// Asks here, with words the web side cannot change. True if the open project is now trusted.
@@ -553,11 +560,15 @@ async fn sync(
     joined: String,
     resolution: Option<Resolution>,
     author: Option<Author>,
+    interface: String,
+    window: WebviewWindow,
 ) -> Result<Synced, Error> {
     let handle = app.clone();
     background(app, move |root, versions| {
         let folder = root.get()?;
-        let repository = asked(root, versions)?;
+        let [question, yes, no] = dialog_texts(&interface, SYNC)?;
+        let ask = |place: &str| confirm(window, question.replace("{place}", place), yes, no);
+        let repository = consented(root, versions, ask)?;
         let stop = || handle.state::<Compiler>().stop();
         root.changing(&folder, stop, || {
             let result = repository.sync(&message, &joined, resolution, author);
@@ -565,6 +576,35 @@ async fn sync(
         })
     })
     .await
+}
+
+/// The repository to sync, once the user agreed on this computer to contact what its folder names.
+fn consented<'a>(
+    root: &Root,
+    versions: &'a Versions,
+    ask: impl FnOnce(&str) -> bool,
+) -> Result<Repository<'a>, Error> {
+    let repository = asked(root, versions)?;
+    let contact = repository.contact()?;
+    if versions.agreed(&contact) {
+        return Ok(repository);
+    }
+    let place = repository.place()?;
+    if !showable(&place) {
+        return Err(Error::UnsafeSettings);
+    }
+    // Not holding the turn of Git: the question can stay open for long.
+    drop(repository);
+    if !ask(&place) {
+        return Err(Error::Stopped);
+    }
+    // The folder or its settings may have changed meanwhile.
+    let repository = asked(root, versions)?;
+    if repository.contact()? != contact {
+        return Err(Error::Stopped);
+    }
+    versions.agree(contact);
+    Ok(repository)
 }
 
 #[tauri::command]
@@ -1018,6 +1058,31 @@ mod tests {
     }
 
     #[test]
+    fn asks_once_before_the_first_contact_with_a_remote() {
+        let project = versions::tests::Project::started();
+        let config = tempfile::TempDir::new().unwrap();
+        project.git(&["remote", "add", "origin", "https://anna:segreta@one.invalid/a.git"]);
+        let (root, versions) = (Root::default(), Versions::default());
+        versions.remember_in(config.path());
+        root.open(project.root.clone()).unwrap();
+        let refused = consented(&root, &versions, |place| {
+            assert_eq!(place, "one.invalid/a");
+            false
+        });
+        assert_eq!(refused.err(), Some(Error::Stopped));
+        assert!(consented(&root, &versions, |_| true).is_ok());
+        assert!(consented(&root, &versions, |_| panic!("asked twice")).is_ok());
+
+        // After closing the app, and then towards another address.
+        let versions = Versions::default();
+        versions.remember_in(config.path());
+        assert!(consented(&root, &versions, |_| panic!("forgotten")).is_ok());
+        assert!(!std::fs::read_to_string(config.path().join("remotes")).unwrap().contains("segreta"));
+        project.git(&["remote", "set-url", "origin", "http://one.invalid/a.git"]);
+        assert_eq!(consented(&root, &versions, |_| false).err(), Some(Error::Stopped));
+    }
+
+    #[test]
     fn states_the_address_before_a_download() {
         let ask = |address| download_question("en", address).unwrap()[0].clone();
         let plain = ask("http://anna:segreta@git.example.invalid/a/b");
@@ -1051,7 +1116,7 @@ mod tests {
 
     #[test]
     fn asks_in_both_languages() {
-        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE, HOST, LINK, LINK_HTTP, SHARE, INVITE] {
+        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE, HOST, LINK, LINK_HTTP, SHARE, SYNC, INVITE] {
             for language in ["it", "en"] {
                 let texts = dialog_texts(language, keys).unwrap();
                 assert!(texts.iter().all(|text| !text.is_empty()), "{language}");

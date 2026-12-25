@@ -460,6 +460,8 @@
   "native.linkConfirm": "Send",
   "native.share": "Create a private project on {server}, with the account {user}, named \"{name}\", and send the text there?",
   "native.shareConfirm": "Create and send",
+  "native.sync": "Postilla is about to contact {place} to exchange the versions of this folder. Continue only if you know it.",
+  "native.syncConfirm": "Contact",
   "native.invite": "Give {who} access to the project {path} on {server}?",
   "native.inviteConfirm": "Invite"
 }

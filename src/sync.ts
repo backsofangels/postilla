@@ -3,7 +3,7 @@ import { type Access, accessFor, askAccount, offerAccess } from "./account";
 import { placeOf, serverOf } from "./address";
 import { withAuthor } from "./author";
 import { chooseTexts, type Conflict, type Picks } from "./conflicts";
-import { explain, t } from "./i18n";
+import { explain, language, t } from "./i18n";
 import type { Sharing } from "./invite";
 import { $, busy, visible } from "./window";
 import { fileList, type Status } from "./versions";
@@ -95,7 +95,7 @@ export class Sync {
       try {
         const done = await this.project.changing(async () => {
           await withAuthor(async (author) => {
-            result = await invoke<Synced>("sync", { ...values, author });
+            result = await invoke<Synced>("sync", { ...values, author, interface: language });
           });
         });
         // The reason is in the window behind.
@@ -107,6 +107,8 @@ export class Sync {
       stop.hidden = true;
     };
     await busy(this.#dialog, work, $("sync-content"));
+    // The user said no to contacting the server: nothing went wrong.
+    if (failure === "stopped") return this.#dialog.close();
     if (result?.saved) $("sync-fields").hidden = true;
     const place = this.#place;
     const text = failure ? reason(failure, place) : result ? report(result, !!resolution, place) : "";
