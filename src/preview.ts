@@ -368,6 +368,8 @@ export class Preview {
         unreadable = true;
       }
       if (project !== this.#project) return;
+      // Rust would save the new bytes, which cannot be read.
+      if (unreadable) $("pdf-download").hidden = true;
     }
 
     const file = outcome.main;

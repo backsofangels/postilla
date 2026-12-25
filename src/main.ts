@@ -43,6 +43,7 @@ let compileTimer: ReturnType<typeof setTimeout> | undefined;
 let changedSinceCompile = false;
 let lastRequest = 0;
 let symbols: Symbols = NO_SYMBOLS;
+let symbolsRequest = 0;
 let commentCounts = new Map<string, number>();
 let outlineTimer: ReturnType<typeof setTimeout> | undefined;
 let outlineRequest = 0;
@@ -141,10 +142,15 @@ async function updateOutline() {
     // A file with no document of its own, such as a note.
     () => preview.main || symbols.documents[0],
   );
-  const result = await outline(main, symbols.files, async (file) =>
-    file === current?.path ? current.text : readFile(file),
+  const result = await outline(
+    main,
+    symbols.files,
+    async (file) => (file === current?.path ? current.text : readFile(file)),
+    () => request !== outlineRequest || document.body.inert,
   );
-  if (request === outlineRequest) showOutline(result);
+  if (request !== outlineRequest) return;
+  if (result) showOutline(result);
+  else scheduleOutline();
 }
 
 function hideOutline() {
@@ -232,7 +238,11 @@ async function compile() {
 }
 
 async function loadSymbols() {
-  symbols = await invoke<Symbols>("project_symbols").catch(() => symbols);
+  const request = ++symbolsRequest;
+  const next = await invoke<Symbols>("project_symbols").catch(() => symbols);
+  // A late answer may be about the project before.
+  if (request !== symbolsRequest) return;
+  symbols = next;
   updateOptions();
   scheduleOutline();
 }
@@ -383,6 +393,7 @@ function showProject(name: string) {
   search.close();
   comments.reset();
   symbols = NO_SYMBOLS;
+  symbolsRequest++;
   // Nothing of the old project may arrive late.
   clearTimeout(outlineTimer);
   outlineRequest++;
