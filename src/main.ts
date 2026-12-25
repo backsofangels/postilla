@@ -19,6 +19,7 @@ import { Others } from "./others";
 import { type Heading, type Outline, outline } from "./outline";
 import { Palette } from "./palette";
 import { Preview } from "./preview";
+import { gitReady, needsPrograms, startPrograms } from "./programs";
 import { ProjectSearch } from "./search";
 import { Setup } from "./setup";
 import { Share } from "./share";
@@ -242,8 +243,8 @@ function showInPdf() {
 /** Saves before going on with something the user asked for. */
 const saveNow = async () => !current || current.flushPausing(preview);
 
-/** Compiles what is on disk, so it saves first. */
-async function compile() {
+/** Compiles what is on disk, so it saves first. `asked`: by the user, with the button or the keys. */
+async function compile(asked = false) {
   clearTimeout(compileTimer);
   const file = current;
   if (!file || !(await file.flush())) return;
@@ -251,7 +252,7 @@ async function compile() {
   clearTimeout(compileTimer);
   changedSinceCompile = false;
   loadSymbols();
-  await preview.compile(file.path);
+  await preview.compile(file.path, asked);
 }
 
 async function loadSymbols() {
@@ -368,8 +369,10 @@ async function fillList(list: HTMLElement, folder: string) {
 /** A project that is only here has nobody to sync with, so the bar offers to share it. */
 async function refreshSharing() {
   const request = ++sharingRequest;
-  const alone = await invoke("sharing", { quiet: true }).then(() => false, (error) => error === "no_shared");
+  const error = await invoke("sharing", { quiet: true }).then(() => null, (error: unknown) => error);
   if (request !== sharingRequest) return;
+  // Without Git nothing is known to be shared, and Rust may answer without having started it.
+  const alone = !gitReady() || error === "no_shared" || needsPrograms(error);
   $("open-share").hidden = !alone;
   $("open-sync").hidden = alone;
 }
@@ -747,7 +750,7 @@ for (const button of document.querySelectorAll<HTMLElement>("dialog [data-close]
 }
 $("save-copy").onclick = saveCopy;
 $("discard").onclick = discard;
-$("pdf-compile").onclick = compile;
+$("pdf-compile").onclick = () => compile(true);
 $("pdf-show").onclick = showInPdf;
 $("spelling").onclick = () => {
   toggleSpelling(view);
@@ -779,7 +782,7 @@ window.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
-    if (!event.shiftKey) compile();
+    if (!event.shiftKey) compile(true);
     else if (!event.repeat) showInPdf();
   }
 }, true); // Before the editor, where Ctrl+Enter adds a line.
@@ -793,3 +796,6 @@ getCurrentWindow().onCloseRequested(async (event) => {
   if (!(await saveNow()) || !(await leaveComments())) event.preventDefault();
 });
 startTheme(view);
+startPrograms(() => {
+  if (!$("project").hidden) refreshSharing();
+});

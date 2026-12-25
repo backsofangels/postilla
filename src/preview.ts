@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { explain, language, t } from "./i18n";
+import { offerPrograms } from "./programs";
 import { PdfView, type Point } from "./pdf";
 import { findProblems, type Problem } from "./problems";
 import type { Place } from "./reveal";
@@ -34,6 +35,7 @@ export class Preview {
   #path = "";
   #running = false;
   #again = false;
+  #asked = false;
   /** While the files on disk are being replaced. */
   #paused = false;
   /** The files changed, or a run was cut short, and nothing was compiled after that. */
@@ -199,7 +201,9 @@ export class Preview {
   }
 
   /** One run at a time. Requests during a run become a single new run at the end. */
-  async compile(path: string) {
+  async compile(path: string, asked = false) {
+    // Kept for the next run: requests made during a run are merged.
+    this.#asked ||= asked;
     this.#path = path;
     this.#again = true;
     if (!this.#running) this.#done = this.#runAll();
@@ -233,6 +237,7 @@ export class Preview {
   }
 
   reset() {
+    this.#asked = false;
     this.#project++;
     this.#again = false;
     if (this.#running) invoke("stop_compile");
@@ -247,6 +252,8 @@ export class Preview {
 
   async #run() {
     const project = this.#project;
+    const asked = this.#asked;
+    this.#asked = false;
     this.#note(this.#nextNote);
     this.#nextNote = "";
     const running = () => {
@@ -268,6 +275,7 @@ export class Preview {
       if (project !== this.#project) return;
       this.#waiting = "";
       this.#say(error === "stopped" ? t("pdf.stopped") : explain(error));
+      if (asked) offerPrograms(error);
     } finally {
       clearTimeout(soon);
       clearTimeout(long);
@@ -328,9 +336,12 @@ export class Preview {
       $("pdf-problems").hidden = true;
       $("pdf-compile").click();
       // That saves the open file first, and does nothing without one.
-      if ($("editor").hidden) this.compile(main);
+      if ($("editor").hidden) this.compile(main, true);
     } catch (error) {
-      if (project === this.#project) this.#say(explain(error));
+      if (project === this.#project) {
+        this.#say(explain(error));
+        offerPrograms(error);
+      }
     } finally {
       this.#asking = false;
     }

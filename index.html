@@ -23,12 +23,17 @@
         <button data-open-shared data-t="shared.open"></button>
         <button data-new-project data-t="project.new"></button>
       </div>
+      <div id="start-missing" hidden>
+        <span id="start-missing-text"></span>
+        <button id="start-missing-how" data-open-programs></button>
+      </div>
       <label for="theme-start" data-t="theme.label"></label>
       <select id="theme-start">
         <option value="system" data-t="theme.system"></option>
         <option value="light" data-t="theme.light"></option>
         <option value="dark" data-t="theme.dark"></option>
       </select>
+      <button data-open-programs data-t="programs.title"></button>
     </main>
 
     <div id="project" hidden>
@@ -66,11 +71,14 @@
           <ul id="outline-list" aria-labelledby="outline-title"></ul>
         </div>
         <label for="theme" data-t="theme.label"></label>
-        <select id="theme">
-          <option value="system" data-t="theme.system"></option>
-          <option value="light" data-t="theme.light"></option>
-          <option value="dark" data-t="theme.dark"></option>
-        </select>
+        <div class="foot">
+          <select id="theme">
+            <option value="system" data-t="theme.system"></option>
+            <option value="light" data-t="theme.light"></option>
+            <option value="dark" data-t="theme.dark"></option>
+          </select>
+          <button data-open-programs data-t="programs.title"></button>
+        </div>
       </nav>
       <main>
         <p id="hint" data-t="editor.hint"></p>
@@ -493,6 +501,35 @@
         <input id="author-email" type="email" required autocomplete="email" />
         <button class="primary" data-t="author.confirm"></button>
       </form>
+    </dialog>
+
+    <!-- Last, so that it can open over any other dialog. -->
+    <dialog id="programs" class="panel" aria-labelledby="programs-title">
+      <div class="heading">
+        <h2 id="programs-title" data-t="programs.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <p data-t="programs.intro"></p>
+      <div class="program">
+        <h3>Git</h3>
+        <p data-t="programs.gitUse"></p>
+        <p id="programs-git" class="state"></p>
+        <p id="programs-git-without" class="aside" data-t="programs.gitWithout" hidden></p>
+      </div>
+      <div class="program">
+        <h3>MiKTeX</h3>
+        <p data-t="programs.miktexUse"></p>
+        <p id="programs-miktex" class="state"></p>
+        <p id="programs-miktex-without" class="aside" data-t="programs.miktexWithout" hidden></p>
+      </div>
+      <div class="footer">
+        <div id="programs-status" role="status"></div>
+        <p id="programs-address" role="alert" hidden><span data-t="programs.noBrowser"></span> <span id="programs-url"></span></p>
+        <div class="choice">
+          <button id="programs-guide" class="primary" autofocus data-t="programs.guide"></button>
+          <button id="programs-check" data-t="programs.check"></button>
+        </div>
+      </div>
     </dialog>
   </body>
 </html>

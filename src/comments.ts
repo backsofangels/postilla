@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type Anchor, anchorAt, locate, type Position } from "./anchor";
 import { withAuthor } from "./author";
 import { language, t } from "./i18n";
+import { offerPrograms } from "./programs";
 import { element, visible } from "./window";
 
 interface Message {
@@ -386,6 +387,7 @@ export class Comments {
       return done;
     } catch (error) {
       this.project.showProblem(error);
+      offerPrograms(error);
       return false;
     }
   }
