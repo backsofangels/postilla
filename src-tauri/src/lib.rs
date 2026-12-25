@@ -3,6 +3,9 @@ mod compile;
 mod files;
 mod project;
 mod search;
+// Built for tests everywhere, so that Linux checks the pure part too.
+#[cfg(any(windows, test))]
+mod spelling;
 mod symbols;
 mod synctex;
 mod tools;
@@ -299,6 +302,22 @@ fn read_pdf(compiler: State<Compiler>) -> Result<Response, Error> {
     compiler.read_pdf().map(Response::new)
 }
 
+/// Saves the PDF on screen where the user says. Returns the file name, or nothing if the dialog is closed.
+#[tauri::command(async)]
+fn save_pdf(window: WebviewWindow, compiler: State<Compiler>) -> Result<Option<String>, Error> {
+    let (name, bytes) = compiler.shown_pdf()?;
+    let mut dialog = window.dialog().file().set_parent(&window).add_filter("PDF", &["pdf"]).set_file_name(name);
+    if let Ok(downloads) = window.path().download_dir() {
+        dialog = dialog.set_directory(downloads);
+    }
+    let Some(picked) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|_| Error::Io)?;
+    std::fs::write(&path, bytes)?;
+    Ok(path.file_name().map(|name| name.to_string_lossy().into_owned()))
+}
+
 #[tauri::command(async)]
 fn find_in_pdf(
     root: State<Root>,
@@ -402,7 +421,7 @@ fn stop_sync(versions: State<Versions>) {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Root::default())
         .manage(SharedFolder::default())
@@ -438,6 +457,7 @@ pub fn run() {
             main_file,
             compile,
             read_pdf,
+            save_pdf,
             find_in_pdf,
             find_in_source,
             stop_compile,
@@ -452,14 +472,17 @@ pub fn run() {
             stop_sync
         ])
         .build(tauri::generate_context!())
-        .expect("error while starting Postilla")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                app.state::<Compiler>().stop();
-                app.state::<Versions>().stop();
-                app.state::<Downloads>().stop();
-            }
-        });
+        .expect("error while starting Postilla");
+    // Here and not in `setup`: Tauri opens the window, and with it the webview, before that.
+    #[cfg(windows)]
+    spelling::enable(app.handle());
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<Compiler>().stop();
+            app.state::<Versions>().stop();
+            app.state::<Downloads>().stop();
+        }
+    });
 }
 
 #[cfg(test)]
