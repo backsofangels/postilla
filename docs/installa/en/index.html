@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Install the programs for Postilla</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { max-width: 68ch; margin: 0 auto; padding: 24px 16px 64px; font: 16px/1.6 system-ui, sans-serif; }
+      h1, h2, h3 { line-height: 1.25; }
+      h1 { font-size: 2.2rem; }
+      h2 { font-size: 1.6rem; }
+      h3 { font-size: 1.15rem; }
+      h2 { margin-top: 40px; }
+      code { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <p><a href="../" hreflang="it" lang="it">Italiano</a></p>
+    <h1>Install the programs for Postilla</h1>
+    <p>Postilla uses two free programs, which you install separately: <strong>Git</strong> (versions and syncing) and <strong>MiKTeX</strong> (PDF).</p>
+    <ul>
+      <li><a href="#windows">Windows</a></li>
+      <li><a href="#macos">macOS</a></li>
+      <li><a href="#problemi">If something is wrong</a></li>
+    </ul>
+
+    <h2 id="windows">Windows</h2>
+    <h3>Git</h3>
+    <ol>
+      <li>Download the installer from <a href="https://git-scm.com/">git-scm.com</a>.</li>
+      <li>Run it and accept the default choices to the end.</li>
+    </ol>
+    <h3>MiKTeX</h3>
+    <ol>
+      <li>Download the installer from <a href="https://miktex.org/download">miktex.org/download</a>.</li>
+      <li>Install MiKTeX for the current user only.</li>
+      <li>At "Install missing packages on the fly" choose "Yes".</li>
+      <li>When the installation ends, open MiKTeX Console and check for updates.</li>
+    </ol>
+    <p>Then go back to Postilla, open "Settings" > "Programs" and press "Check again".</p>
+
+    <h2 id="macos">macOS</h2>
+    <p><strong>These steps have not been tested yet.</strong></p>
+    <h3>Git</h3>
+    <ol>
+      <li>Open Terminal and run <code>xcode-select --install</code>.</li>
+      <li>Run <code>git --version</code>: you need 2.41 or later.</li>
+      <li>If it is older and you have <a href="https://brew.sh/">Homebrew</a>, run <code>brew install git</code>.</li>
+    </ol>
+    <h3>MiKTeX</h3>
+    <ol>
+      <li>Download MiKTeX from <a href="https://miktex.org/download">miktex.org/download</a>. You need MiKTeX, not MacTeX.</li>
+      <li>Install it for the current user, with "Install missing packages on the fly: Yes".</li>
+      <li>Open MiKTeX Console and check for updates.</li>
+    </ol>
+    <p>Then go back to Postilla, open "Settings" > "Programs" and press "Check again".</p>
+
+    <h2 id="problemi">If something is wrong</h2>
+    <h3>I installed it, but Postilla says it is missing</h3>
+    <p>Check that the installation has finished, then close and reopen Postilla. If that is not enough, restart the computer.</p>
+    <h3>Git is to be updated</h3>
+    <p>Install the new version as you did the first time.</p>
+    <h3>Git does not start</h3>
+    <p>Install it again. On macOS check in Terminal what <code>git --version</code> answers.</p>
+    <h3>I already have another LaTeX</h3>
+    <p>TeX Live, MacTeX and Tectonic are not supported: install MiKTeX too.</p>
+    <h3>The first PDF is slow or is not created</h3>
+    <p>MiKTeX downloads the missing packages: you need a connection. Open MiKTeX Console, check for updates and try again.</p>
+    <h3>It still does not work</h3>
+    <p>Open an <a href="https://github.com/backsofangels/postilla/issues">issue</a>, with the text of the message you see.</p>
+  </body>
+</html>

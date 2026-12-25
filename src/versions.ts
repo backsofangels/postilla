@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { withAuthor } from "./author";
 import { explain, type Key, language, t } from "./i18n";
+import { offerPrograms } from "./programs";
 import { $, busy, visible } from "./window";
 
 interface Change {
@@ -90,6 +91,7 @@ export class Versions {
       this.#save.showModal();
       if (changes.length) message.focus();
     } catch (error) {
+      if (offerPrograms(error)) return;
       $("save-note").textContent = "";
       $("save-problem").textContent = explain(error);
       $("save-fields").hidden = true;
@@ -99,6 +101,7 @@ export class Versions {
 
   async #saveVersion() {
     const message = $<HTMLInputElement>("version-message").value.trim();
+    let failure: unknown;
     await busy(this.#save, async () => {
       try {
         const done = await withAuthor((author) => invoke("save_version", { message, author }));
@@ -106,9 +109,12 @@ export class Versions {
         this.#save.close();
         this.project.say(t("status.versionSaved"));
       } catch (error) {
+        failure = error;
         $("save-problem").textContent = explain(error);
       }
     });
+    // After `busy`, which moves the focus.
+    offerPrograms(failure);
   }
 
   async #openHistory() {
@@ -138,6 +144,7 @@ export class Versions {
       return true;
     } catch (error) {
       this.#say(explain(error), true);
+      offerPrograms(error);
       return false;
     }
   }

@@ -902,11 +902,6 @@ nav button.more {
   gap: 8px;
 }
 
-/* A <details> has no gap to take back. */
-#setup-advanced label {
-  margin: 12px 0 0;
-}
-
 @media (max-width: 900px) {
   #project header {
     gap: 8px;
@@ -1150,31 +1145,27 @@ mark,
   border: 1px solid var(--edge);
 }
 
-#theme,
-#theme-start {
-  height: 32px;
-  padding: 0 8px;
-  font: inherit;
-  border-radius: 8px;
-}
-
-#theme {
-  width: 100%;
-}
-
-label[for="theme"] {
-  display: block;
-  margin: 16px 0 4px;
-  color: var(--muted);
-}
-
-label[for="theme-start"] {
-  margin-right: 8px;
-  color: var(--muted);
-}
-
-#theme-start {
+.start-tools {
+  display: flex;
+  gap: 8px;
   margin-top: 32px;
+}
+
+.start-tools button {
+  height: 32px;
+}
+
+#settings .group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+#settings .group label {
+  margin: 0;
 }
 
 #new-project fieldset {
@@ -1480,4 +1471,64 @@ dialog:modal ~ dialog::backdrop {
   #project header button {
     padding: 0 10px;
   }
+}
+
+#start-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 24px;
+}
+
+#start-missing-text {
+  color: var(--change);
+}
+
+.foot {
+  margin-top: 16px;
+}
+
+.foot button {
+  border: 1px solid var(--edge);
+}
+
+#programs .program {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#programs .state {
+  color: var(--change);
+  font-weight: 600;
+}
+
+#programs .state.ready {
+  color: var(--green);
+}
+
+/* Stays in view in the smallest window: it covers the padding of the panel. */
+#programs .footer {
+  position: sticky;
+  bottom: -20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: auto -20px -20px;
+  padding: 16px 20px 20px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+#programs-status:empty {
+  margin-bottom: -12px;
+}
+
+#programs-url {
+  user-select: all;
+}
+
+#programs-check[aria-disabled="true"] {
+  cursor: progress;
 }

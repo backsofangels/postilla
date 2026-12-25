@@ -15,7 +15,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::Accounts;
 use crate::comments;
 use crate::project::{Error, resolve};
-use crate::tools::{Runner, plain, program, quiet, search_path};
+use crate::tools::{Runner, inside, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
 use download::PROTOCOLS;
 pub use download::{Downloads, Proposal, clean, proposal};
@@ -64,8 +64,8 @@ pub struct Versions {
     entered: Mutex<Entered>,
     /// The folders and addresses the user agreed to exchange with, one in each line.
     remotes: Mutex<Entered>,
-    /// Of the installed Git, asked once.
-    version: OnceLock<(u32, u32)>,
+    /// The Git in use and its version, kept only once it is recent enough.
+    git: Mutex<Option<(PathBuf, (u32, u32))>>,
     /// How many times a folder was opened.
     #[cfg(test)]
     pub(crate) opened: std::sync::atomic::AtomicUsize,
@@ -210,6 +210,27 @@ impl Versions {
         })
     }
 
+    fn git_for(&self, root: &Path, search: Option<&Runner>) -> Result<(PathBuf, (u32, u32)), Error> {
+        let mut known = self.git.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((git, version)) = known.as_ref()
+            && git.is_file()
+            && !inside(git, root)
+        {
+            return Ok((git.clone(), *version));
+        }
+        // A search has a time limit, so its Git must be one that can be stopped.
+        let found = find_git(&search_path(), Some(root), |command| match search {
+            Some(runner) => runner.run(command),
+            None => Ok(quiet(command).output()?),
+        })?;
+        match found {
+            Git::Ready(git, version, _) => Ok(known.insert((git, version)).clone()),
+            Git::Old(_) => Err(Error::OldGit),
+            Git::Broken => Err(Error::BrokenGit),
+            Git::Missing => Err(Error::NoGit),
+        }
+    }
+
     /// `root` must be canonical.
     pub fn open(&self, root: &Path) -> Result<Repository<'_>, Error> {
         self.open_in(root, self.turn.lock().unwrap(), None)
@@ -223,23 +244,11 @@ impl Versions {
     ) -> Result<Repository<'a>, Error> {
         #[cfg(test)]
         self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let git =
-            search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
+        let (git, version) = self.git_for(root, search)?;
         let (folder, network, safe) = (plain(root), &self.network, Vec::new());
         let (prefix, network_remote) = (None, false);
         refuse_network_names(root)?;
-        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version: (0, 0), entered: &self.entered, remotes: &self.remotes, accounts: &self.accounts, _turn: turn };
-        repository.version = match self.version.get() {
-            Some(version) => *version,
-            None => {
-                let version = git_version(&text(&repository.run(&["--version"])?)).ok_or(Error::OldGit)?;
-                *self.version.get_or_init(|| version)
-            }
-        };
-        // Older ones ignore some of the protections set in `command`.
-        if repository.version < (2, 41) {
-            return Err(Error::OldGit);
-        }
+        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version, entered: &self.entered, remotes: &self.remotes, accounts: &self.accounts, _turn: turn };
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
@@ -281,6 +290,40 @@ impl Versions {
     }
 }
 
+#[cfg(test)]
+mod find_git_tests {
+    use super::*;
+
+    /// Empty files stand for Git: what each says is made up, nothing is started.
+    #[test]
+    fn prefers_a_recent_git_outside_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let folders = ["project", "old", "broken", "new"].map(|name| {
+            fs::create_dir(base.join(name)).unwrap();
+            fs::write(program(&base.join(name), "git"), "").unwrap();
+            base.join(name)
+        });
+        let find = |folders: &[PathBuf]| {
+            find_git(folders, Some(&base.join("project")), |command| {
+                let folder = command.get_current_dir().unwrap();
+                assert!(!folder.ends_with("project"));
+                let said = match folder.file_name().unwrap().to_str().unwrap() {
+                    "old" => "git version 2.39.5 (Apple Git-154)",
+                    "new" => "git version 2.45.1.windows.1",
+                    _ => return Err(Error::Io),
+                };
+                Ok(Output { status: Default::default(), stdout: said.into(), stderr: Vec::new() })
+            })
+            .unwrap()
+        };
+        assert!(matches!(find(&folders), Git::Ready(_, (2, 45), v) if v == "2.45.1"));
+        assert!(matches!(find(&folders[..3]), Git::Old(v) if v == "2.39.5"));
+        assert!(matches!(find(&folders[..1]), Git::Missing));
+        assert!(matches!(find(&folders[2..3]), Git::Broken));
+    }
+}
+
 fn remember(memory: &Mutex<Entered>, line: String) {
     let mut entered = memory.lock().unwrap_or_else(PoisonError::into_inner);
     if entered.pairs.insert(line)
@@ -310,6 +353,61 @@ fn refusal(output: &Output) -> Error {
     } else {
         Error::GitRefused
     }
+}
+
+pub enum Git {
+    Ready(PathBuf, (u32, u32), String),
+    Old(String),
+    Broken,
+    Missing,
+}
+
+/// The first Git in `folders` that is recent enough, else why there is none. Only `--version` is run,
+/// from the folder of the program, and nothing that is in the project at `root`.
+pub fn find_git(
+    folders: &[PathBuf],
+    root: Option<&Path>,
+    mut run: impl FnMut(&mut Command) -> Result<Output, Error>,
+) -> Result<Git, Error> {
+    let root = match root {
+        Some(root) => Some(root.canonicalize()?),
+        None => None,
+    };
+    let mut found = Git::Missing;
+    for folder in folders.iter().filter(|folder| folder.is_absolute()) {
+        let git = program(folder, "git");
+        if !git.is_file() || root.as_deref().is_some_and(|root| inside(&git, root)) {
+            continue;
+        }
+        // Without the developer tools, this one only opens a window that offers to install them.
+        if cfg!(target_os = "macos")
+            && git == Path::new("/usr/bin/git")
+            && !Command::new("/usr/bin/xcode-select").arg("-p").output().is_ok_and(|o| o.status.success())
+        {
+            continue;
+        }
+        let mut command = Command::new(&git);
+        command.arg("--version").current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let said = match run(&mut command) {
+            Ok(output) if output.status.success() => text(&output.stdout),
+            Err(Error::Stopped) => return Err(Error::Stopped),
+            _ => String::new(),
+        };
+        match git_version(&said) {
+            // Older ones ignore some of the protections set in `command`.
+            Some(version) if version >= (2, 41) => return Ok(Git::Ready(git, version, shown_version(&said))),
+            Some(_) if !matches!(found, Git::Old(_)) => found = Git::Old(shown_version(&said)),
+            None if matches!(found, Git::Missing) => found = Git::Broken,
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+/// The numbers only: `2.45.1` out of `git version 2.45.1.windows.1`.
+fn shown_version(said: &str) -> String {
+    let word = said.split_whitespace().nth(2).unwrap_or_default();
+    word.split('.').take_while(|part| part.parse::<u32>().is_ok()).collect::<Vec<_>>().join(".")
 }
 
 /// From `git version 2.45.1.windows.1` or `git version 2.39.5 (Apple Git-154)`.

@@ -23,12 +23,13 @@
         <button data-open-shared data-t="shared.open"></button>
         <button data-new-project data-t="project.new"></button>
       </div>
-      <label for="theme-start" data-t="theme.label"></label>
-      <select id="theme-start">
-        <option value="system" data-t="theme.system"></option>
-        <option value="light" data-t="theme.light"></option>
-        <option value="dark" data-t="theme.dark"></option>
-      </select>
+      <div id="start-missing" hidden>
+        <span id="start-missing-text"></span>
+        <button id="start-missing-how" data-open-programs></button>
+      </div>
+      <div class="start-tools">
+        <button data-open-settings data-t="settings.title" title="Ctrl+,"></button>
+      </div>
     </main>
 
     <div id="project" hidden>
@@ -65,12 +66,9 @@
           <p id="outline-note"></p>
           <ul id="outline-list" aria-labelledby="outline-title"></ul>
         </div>
-        <label for="theme" data-t="theme.label"></label>
-        <select id="theme">
-          <option value="system" data-t="theme.system"></option>
-          <option value="light" data-t="theme.light"></option>
-          <option value="dark" data-t="theme.dark"></option>
-        </select>
+        <div class="foot">
+          <button data-open-settings data-t="settings.title" title="Ctrl+,"></button>
+        </div>
       </nav>
       <main>
         <p id="hint" data-t="editor.hint"></p>
@@ -154,11 +152,6 @@
         <p id="setup-opens"></p>
         <button class="primary" aria-describedby="setup-opens" data-t="setup.apply"></button>
       </form>
-      <details id="setup-advanced">
-        <summary data-t="setup.advanced"></summary>
-        <label class="check"><input id="setup-lualatex" type="checkbox" aria-describedby="setup-lualatex-hint" /><span data-t="setup.lualatex"></span></label>
-        <p id="setup-lualatex-hint" data-t="setup.lualatexHint"></p>
-      </details>
       <p id="setup-problem" class="problem" role="alert"></p>
     </dialog>
 
@@ -493,6 +486,66 @@
         <input id="author-email" type="email" required autocomplete="email" />
         <button class="primary" data-t="author.confirm"></button>
       </form>
+    </dialog>
+
+    <dialog id="settings" class="panel" aria-labelledby="settings-title">
+      <div class="heading">
+        <h2 id="settings-title" data-t="settings.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <div class="group">
+        <h3 data-t="programs.title"></h3>
+        <p id="settings-programs" role="status"></p>
+        <button data-open-programs data-t="settings.openPrograms"></button>
+      </div>
+      <div class="group">
+        <h3 data-t="account.open"></h3>
+        <p id="settings-accounts"></p>
+        <button id="settings-account" data-t="settings.manage"></button>
+      </div>
+      <div class="group">
+        <h3><label for="theme" data-t="theme.label"></label></h3>
+        <select id="theme">
+          <option value="system" data-t="theme.system"></option>
+          <option value="light" data-t="theme.light"></option>
+          <option value="dark" data-t="theme.dark"></option>
+        </select>
+      </div>
+      <div class="group">
+        <h3>LuaLaTeX</h3>
+        <label class="check"><input id="settings-lualatex" type="checkbox" aria-describedby="settings-lualatex-hint" /><span data-t="setup.lualatex"></span></label>
+        <p id="settings-lualatex-hint" data-t="setup.lualatexHint"></p>
+      </div>
+      <p id="settings-problem" class="problem" role="alert"></p>
+    </dialog>
+
+    <!-- Last, so that it can open over any other dialog. -->
+    <dialog id="programs" class="panel" aria-labelledby="programs-title">
+      <div class="heading">
+        <h2 id="programs-title" data-t="programs.title"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <p data-t="programs.intro"></p>
+      <div class="program">
+        <h3>Git</h3>
+        <p data-t="programs.gitUse"></p>
+        <p id="programs-git" class="state"></p>
+        <p id="programs-git-without" class="aside" data-t="programs.gitWithout" hidden></p>
+      </div>
+      <div class="program">
+        <h3>MiKTeX</h3>
+        <p data-t="programs.miktexUse"></p>
+        <p id="programs-miktex" class="state"></p>
+        <p id="programs-miktex-without" class="aside" data-t="programs.miktexWithout" hidden></p>
+      </div>
+      <div class="footer">
+        <div id="programs-status" role="status"></div>
+        <p id="programs-address" role="alert" hidden><span data-t="programs.noBrowser"></span> <span id="programs-url"></span></p>
+        <div class="choice">
+          <button id="programs-guide" class="primary" autofocus data-t="programs.guide"></button>
+          <button id="programs-check" data-t="programs.check"></button>
+        </div>
+      </div>
     </dialog>
   </body>
 </html>

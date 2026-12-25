@@ -50,7 +50,7 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 ### PDF
 
 - Compilazione dopo ogni salvataggio, con il PDF accanto al testo.
-- File principale e motore (pdfLaTeX, XeLaTeX, LuaLaTeX) si scelgono dal pulsante "Opzioni". LuaLaTeX è disattivato: si attiva per computer, da "Opzioni" > "Opzioni avanzate", dopo la conferma in una finestra di sistema. Le scelte del file principale e del motore sono scritte nel testo con i commenti `% !TEX root = ...` e `% !TEX program = ...`, quindi arrivano anche ai collaboratori con la sincronizzazione. Dal pannello non si può togliere `% !TEX root` da un capitolo: la riga si elimina a mano nel file.
+- File principale e motore (pdfLaTeX, XeLaTeX, LuaLaTeX) si scelgono dal pulsante "Opzioni". LuaLaTeX è disattivato: si attiva per computer, da "Impostazioni" (`Ctrl+,`), dopo la conferma in una finestra di sistema. Le scelte del file principale e del motore sono scritte nel testo con i commenti `% !TEX root = ...` e `% !TEX program = ...`, quindi arrivano anche ai collaboratori con la sincronizzazione. Dal pannello non si può togliere `% !TEX root` da un capitolo: la riga si elimina a mano nel file.
 - Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (`biber` con `biblatex`, e LuaLaTeX se attivato). Il sì vale finché il progetto è aperto: se una sincronizzazione o il ritorno a una versione precedente cambia dei file, viene richiesto di nuovo.
 - Le figure EPS e PS non vengono convertite, per sicurezza: convertile in PDF. Per lo stesso motivo con XeLaTeX le figure PSTricks possono mancare dal PDF: Postilla lo segnala.
 - Postilla non permette a LaTeX di avviare programmi esterni. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
@@ -86,6 +86,8 @@ Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer 
 |---|---|---|
 | [Git](https://git-scm.com/) 2.41 o successivo | Versioni e sincronizzazione | |
 | [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati |
+
+Per installarli c'è una [guida passo passo](https://backsofangels.github.io/postilla/installa/), anche [in inglese](https://backsofangels.github.io/postilla/installa/en/). Dentro Postilla, in "Impostazioni" > "Programmi", si vede che cosa è già pronto.
 
 Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
@@ -137,6 +139,8 @@ src/                    interfaccia
   i18n/                 testi in italiano e in inglese
   magic.ts              commenti % !TEX root e % !TEX program
   setup.ts              pannello Opzioni: file principale e motore
+  programs.ts           pannello Programmi: Git e MiKTeX presenti o no
+  settings.ts           pannello Impostazioni: programmi, account, aspetto, LuaLaTeX
 src-tauri/src/
   project.rs, files.rs  lettura, salvataggio e gestione dei file
   search.rs             ricerca nel progetto
@@ -149,6 +153,7 @@ src-tauri/src/
   services.rs           richieste a GitHub e GitLab: progetti, persone, inviti
   comments.rs           commenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
+  installa/             guida all'installazione, pubblicata con GitHub Pages
 design/                 bozzetti
 ```
 
