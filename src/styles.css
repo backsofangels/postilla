@@ -1481,3 +1481,73 @@ dialog:modal ~ dialog::backdrop {
     padding: 0 10px;
   }
 }
+
+#start-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 24px;
+  color: var(--change);
+}
+
+#start > [data-open-programs] {
+  height: 32px;
+  margin-left: 8px;
+}
+
+.foot {
+  display: flex;
+  gap: 8px;
+}
+
+.foot #theme {
+  flex: 1;
+  min-width: 0;
+}
+
+.foot button {
+  flex: none;
+  height: 32px;
+  padding: 0 8px;
+}
+
+#programs .program {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#programs .state {
+  color: var(--change);
+  font-weight: 600;
+}
+
+#programs .state.ready {
+  color: var(--green);
+}
+
+/* Stays in view in the smallest window: it covers the padding of the panel. */
+#programs .footer {
+  position: sticky;
+  bottom: -20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: auto -20px -20px;
+  padding: 16px 20px 20px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+#programs-status:empty {
+  margin-bottom: -12px;
+}
+
+#programs-url {
+  user-select: all;
+}
+
+#programs-check[aria-disabled="true"] {
+  cursor: progress;
+}

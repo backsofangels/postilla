@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type Access, accessFor, type Account, allAccounts, askAccount, offerAccess } from "./account";
 import { GITHUB, GITLAB, needsKey, placeOf, serverOf } from "./address";
 import { type Key, language, t } from "./i18n";
+import { offerPrograms } from "./programs";
 import { Projects } from "./projects";
 import { $, busy } from "./window";
 
@@ -195,7 +196,9 @@ export class Shared {
     if (problem) {
       // Afterwards Postilla tries again by itself.
       this.#offer(access, () => this.#run());
-      return this.#explain(problem);
+      this.#explain(problem);
+      offerPrograms(problem);
+      return;
     }
     if (!opened) return;
     this.#address.value = this.#name.value = "";
