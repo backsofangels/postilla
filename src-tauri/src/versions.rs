@@ -125,7 +125,7 @@ pub struct Status {
     separate: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Author {
     name: String,
     email: String,

@@ -769,7 +769,8 @@ async fn share_project(
         let same = confirm(window, question, yes, no) && account_on(&accounts, &shown)?.user == user;
         if same { Ok(()) } else { Err(Error::Stopped) }
     };
-    sending(app, ask, move |repository| repository.share(&server, &name, &message, &joined, author)).await
+    let signed = author.clone();
+    sending(app, signed, ask, move |repository| repository.share(&server, &name, &message, &joined, author)).await
 }
 
 /// Like `share_project`, towards an empty project that already exists.
@@ -786,19 +787,23 @@ async fn link_project(
     let address = versions::clean(&address).filter(|address| showable(address)).ok_or(Error::BadAddress)?;
     let [question, yes, no] = link_question(&interface, &address)?;
     let ask = move || if confirm(window, question, yes, no) { Ok(()) } else { Err(Error::Stopped) };
-    sending(app, ask, move |repository| repository.link(&address, &message, &joined, author)).await
+    let signed = author.clone();
+    sending(app, signed, ask, move |repository| repository.link(&address, &message, &joined, author)).await
 }
 
 /// Sharing can receive files too, so like `sync` it takes back the permission if any changed.
 async fn sending(
     app: AppHandle,
+    author: Option<Author>,
     ask: impl FnOnce() -> Result<(), Error> + Send + 'static,
     work: impl FnOnce(&mut Repository<'_>) -> Result<Synced, Error> + Send + 'static,
 ) -> Result<Synced, Error> {
     let handle = app.clone();
     background(app, move |root, versions| {
         let folder = root.get()?;
-        // Before the turn of Git: the question can stay open for long.
+        // Asking who the user is makes the app call again, so it comes first: one question, not two.
+        versions.open(&folder)?.author_name(author)?;
+        // Outside the turn of Git: the question can stay open for long.
         ask()?;
         let mut repository = versions.open(&folder)?;
         // Another folder may have been opened meanwhile.
