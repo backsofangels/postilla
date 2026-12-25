@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { outline } from "./outline";
 
-const run = (files: Record<string, string>, main = "main.tex") =>
-  outline(main, Object.keys(files), async (path) => files[path]);
+const run = async (files: Record<string, string>, main = "main.tex") =>
+  (await outline(main, Object.keys(files), async (path) => files[path]))!;
 
 test("follows the chapters in order, with CRLF lines", async () => {
   const result = await run({
@@ -32,4 +32,17 @@ test("stops on cycles, reports missing files, ignores comments and code", async 
   expect(result.headings.map((h) => h.title)).toEqual(["si"]);
   expect(result.unread).toEqual(["manca"]);
   expect(result.words).toBe(1);
+});
+
+test("reads each file once, and no more when stale", async () => {
+  const files: Record<string, string> = { "main.tex": "\\input{a}\\input{a}", "a.tex": "\\section{si}" };
+  const reads: string[] = [];
+  const read = async (path: string) => {
+    reads.push(path);
+    return files[path];
+  };
+  expect((await outline("main.tex", Object.keys(files), read))!.headings).toHaveLength(2);
+  expect(reads).toEqual(["main.tex", "a.tex"]);
+  expect(await outline("main.tex", Object.keys(files), read, () => reads.length > 2)).toBeUndefined();
+  expect(reads).toHaveLength(3);
 });

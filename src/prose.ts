@@ -34,32 +34,90 @@ function search(pattern: RegExp, text: string, from: number) {
   return sticky(pattern, text, from)?.index ?? text.length;
 }
 
-const lineEnd = (text: string, from: number) => search(/[\r\n]/g, text, from);
-const paragraphEnd = (text: string, from: number) => search(/\n[ \t\r]*\n/g, text, from);
+/** Keeps the last answer, so that many questions about one long line or paragraph read it once. */
+function cached(pattern: RegExp) {
+  let last = "";
+  let start = 0;
+  let end = -1;
+  return (text: string, from: number) => {
+    if (text !== last || from < start || from > end) {
+      [last, start, end] = [text, from, search(pattern, text, from)];
+    }
+    // An equal string of another origin would be compared character by character every time.
+    last = text;
+    return end;
+  };
+}
+
+const lineEnd = cached(/[\r\n]/g);
+const paragraphEnd = cached(/\n[ \t\r]*\n/g);
+
+/** Far more than any real address, delimited code or \def takes. */
+const MAX = 5000;
+
+/** `indexOf` that gives up after `MAX` characters. */
+function near(text: string, sign: string, from: number) {
+  const index = text.slice(from, from + MAX).indexOf(sign);
+  return index < 0 ? -1 : from + index;
+}
 
 /** Past the spaces, one line ending at most, and the comment before it. */
 export function after(text: string, at: number): number {
   return at + sticky(/[ \t]*(?:(?:%[^\r\n]*)?\r?\n[ \t]*)?/y, text, at)![0].length;
 }
 
-/** Where `close` ends, or -1. */
-function find(text: string, from: number, close: string, limit: number): number {
-  let depth = 0;
+/** Where the math that `close` ends does, or -1. Openers found on a failed way are added to `hopeless`. */
+function find(text: string, from: number, close: string, limit: number, hopeless?: Set<number>): number {
+  const openers: number[] = [];
   for (let i = from; i < limit; i++) {
-    if (!depth && text.startsWith(close, i)) return i + close.length;
-    if (text[i] === "\\") i++;
-    else if (text[i] === "%") i = lineEnd(text, i) - 1;
-    else if (close === "}" || close === "]") {
-      if (text[i] === "{") depth++;
-      else if (text[i] === "}") depth--;
+    if (text.startsWith(close, i)) return i + close.length;
+    if (text[i] === "\\") {
+      if (text[i + 1] === "[" || text[i + 1] === "(") openers.push(i);
+      i++;
+    } else if (text[i] === "%") i = lineEnd(text, i) - 1;
+  }
+  // They would read the same way to the same limit.
+  for (const at of openers) if (text[at + 1] === text[from - 1]) hopeless?.add(at);
+  return -1;
+}
+
+/** What is known of the groups of the last text: where each ends, or `-limit - 1` if not before `limit`. */
+let known = { text: "", ends: new Map<number, number>() };
+
+/** Records every group met on the way, so that no opener is read twice. */
+function scan(text: string, at: number, limit: number) {
+  const { ends } = known;
+  // For each brace depth, its `{` and the `[` still waiting for their `]`.
+  const levels = [text[at] === "{" ? { brace: at, brackets: [] as number[] } : { brace: -1, brackets: [at] }];
+  for (let i = at + 1; i < limit; i++) {
+    const sign = text[i];
+    if (sign === "\\") i++;
+    else if (sign === "%") i = lineEnd(text, i) - 1;
+    else if (sign === "{") levels.push({ brace: i, brackets: [] });
+    else if (sign === "[") levels[levels.length - 1].brackets.push(i);
+    else if (sign === "]") {
+      for (const open of levels[levels.length - 1].brackets.splice(0)) ends.set(open, i + 1);
+      if (text[at] === "[" && ends.get(at) === i + 1) return;
+    } else if (sign === "}") {
+      const { brace, brackets } = levels.pop()!;
+      for (const open of brackets) ends.set(open, -Infinity);
+      if (brace >= 0) ends.set(brace, i + 1);
+      if (!levels.length) return;
     }
   }
-  return -1;
+  for (const { brace, brackets } of levels) {
+    for (const open of brace >= 0 ? [brace, ...brackets] : brackets) ends.set(open, -limit - 1);
+  }
 }
 
 /** Where the `{}` or `[]` group that opens at `at` ends, or -1. */
 export function group(text: string, at: number, limit = paragraphEnd(text, at)): number {
-  return find(text, at + 1, text[at] === "{" ? "}" : "]", limit);
+  if (known.text !== text) known = { text, ends: new Map() };
+  else known.text = text;
+  const before = known.ends.get(at);
+  if (before === undefined || (before < 0 && -before - 1 < limit)) scan(text, at, limit);
+  const end = known.ends.get(at)!;
+  return end >= 0 && end <= limit ? end : -1;
 }
 
 /** `[...]` groups on the same line. */
@@ -74,7 +132,7 @@ function options(text: string, at: number): number {
 
 /** `|code|`, with any character as the delimiter. */
 function delimited(text: string, at: number): number {
-  const end = text.indexOf(text[at], at + 1);
+  const end = near(text, text[at], at + 1);
   return end < 0 || end >= lineEnd(text, at) ? at : end + 1;
 }
 
@@ -83,6 +141,7 @@ export function skipped(text: string): Range[] {
   const found: Range[] = [];
   let hasClass = false;
   let began = false;
+  const hopeless = new Set<number>();
   const add = (from: number, to: number, raw: boolean) => {
     found.push({ from, to, raw });
     return to;
@@ -93,8 +152,9 @@ export function skipped(text: string): Range[] {
     const match = sticky(/\\([a-zA-Z@]+)\*?/y, text, from);
     if (!match) {
       const next = text[from + 1] ?? "";
-      if (next === "[" || next === "(") {
-        const end = find(text, from + 2, next === "[" ? "\\]" : "\\)", paragraphEnd(text, from));
+      if ((next === "[" || next === "(") && !hopeless.has(from)) {
+        const close = next === "[" ? "\\]" : "\\)";
+        const end = find(text, from + 2, close, paragraphEnd(text, from), hopeless);
         if (end >= 0) return add(from, end, true);
       }
       // An accent stays in its word.
@@ -112,9 +172,10 @@ export function skipped(text: string): Range[] {
       at += argument[0].length;
       if (name === "begin" && (RAW.test(environment) || MATH.test(environment))) {
         const close = `\\end{${environment}}`;
-        const end = text.indexOf(close, at);
         const limit = MATH.test(environment) ? paragraphEnd(text, at) : text.length;
-        return add(from, end < 0 || end >= limit ? limit : end + close.length, true);
+        // Either way all that is read here is skipped, so nothing is read twice.
+        const end = text.slice(at, limit + close.length).indexOf(close);
+        return add(from, end < 0 || at + end >= limit ? limit : at + end + close.length, true);
       }
       if (environment === "document" && hasClass) {
         if (name === "end") return add(from, text.length, true);
@@ -144,18 +205,18 @@ export function skipped(text: string): Range[] {
     }
     if (name === "tikz") {
       at = after(text, options(text, at));
-      const end = text[at] === "{" ? group(text, at) : text.indexOf(";", at) + 1;
+      const end = text[at] === "{" ? group(text, at) : near(text, ";", at) + 1;
       return add(from, end > at ? end : at, true);
     }
     if (name === "url" || name === "path" || name === "href") {
       // A % is part of an address, not a comment.
       at = options(text, at);
       if (text[at] !== "{") return add(from, delimited(text, at), false);
-      const end = text.indexOf("}", at);
+      const end = near(text, "}", at);
       return add(from, end < 0 || end >= lineEnd(text, at) ? at : end + 1, false);
     }
     if (DEFINITION.test(name)) {
-      if (name === "def") at = Math.max(at, search(/[{\r\n]/g, text, at));
+      if (name === "def") at += sticky(/[^{\r\n]{0,5000}/y, text, at)![0].length;
       else {
         const bare = sticky(/[ \t]*\\[a-zA-Z@]+/y, text, at);
         if (bare) at += bare[0].length;

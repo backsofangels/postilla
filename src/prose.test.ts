@@ -39,3 +39,21 @@ test("keeps the text of commands and skips their names", () => {
 test("clips the ranges to what is on screen", () => {
   expect(unchecked(skipped("ab % cd\nef"), [{ from: 0, to: 5 }, { from: 8, to: 10 }])).toEqual([{ from: 3, to: 5 }]);
 });
+
+test.each(["$a$ ", "\\cite{", "\\[", "\\begin{math}", "\\(", "\\cite[", "\\url{", "\\verb|", "\\newcommand{", "\\def", "$$x$ ", "\\begin{math}\n\n"])(
+  "reads 1 MB of %j in linear time",
+  (piece) => {
+    const text = piece.repeat(Math.ceil(1_000_000 / piece.length));
+    const start = performance.now();
+    skipped(text);
+    // The editor and the outline each have their own string of the same file.
+    skipped(` ${text}`.slice(1));
+    expect(performance.now() - start).toBeLessThan(2000);
+  },
+);
+
+test("closes long groups and keeps brackets inside braces apart", () => {
+  const long = "a ".repeat(5000);
+  expect(countWords(`\\newcommand{\\x}{${long}} si`)).toBe(1);
+  expect(left("\\x[{]}] \\y[[z] fine")).toBe("  fine");
+});
