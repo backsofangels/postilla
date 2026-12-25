@@ -293,6 +293,22 @@ mod tests {
     }
 
     #[test]
+    fn writing_the_files_of_a_download_has_no_token() {
+        let (github, gitlab) = services();
+        share(&fresh(&github, &gitlab), &github, "articolo").unwrap();
+        let parent = tempfile::TempDir::new().unwrap();
+        let hooks = parent.path().join("hooks");
+        let told = parent.path().join("told").to_string_lossy().replace('\\', "/");
+        super::super::tests::script(&hooks.join("post-checkout"), &format!("echo ${{POSTILLA_TOKEN:-none}} > '{told}'"));
+        let hooks = hooks.to_string_lossy().replace('\\', "/");
+        let settings = format!("[http]\nproxy = \"\"\n[core]\nhooksPath = \"{hooks}\"\n");
+        fs::write(parent.path().join("gitconfig"), settings).unwrap();
+        let anna = Downloads::new(Arc::new(signed_in("anna", &github, &gitlab)));
+        anna.download(parent.path(), &format!("{}/anna/articolo.git", github.origin()), "articolo").unwrap();
+        assert_eq!(fs::read_to_string(told).unwrap().trim(), "none");
+    }
+
+    #[test]
     fn two_people_start_from_a_folder() {
         let (github, gitlab) = services();
         for server in [&github, &gitlab] {

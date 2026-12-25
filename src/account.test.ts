@@ -28,6 +28,8 @@ test("a server without accounts is not an account to ask for", async () => {
     ["service", undefined],
     ["insecure", undefined],
     ["offline", { server: "https://git.lan" }],
+    // Not approved yet: the button stays, the question comes when it is pressed.
+    ["stopped", { server: "https://git.lan" }],
     [undefined, { server: "https://git.lan" }],
   ] as const) {
     rust.ways = ways;

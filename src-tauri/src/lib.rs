@@ -1026,6 +1026,14 @@ mod tests {
     }
 
     #[test]
+    fn states_the_address_before_linking() {
+        let ask = |address| link_question("en", address).unwrap()[0].clone();
+        let plain = ask("http://git.example.invalid/a/b");
+        assert!(plain.contains("http://git.example.invalid/a/b") && plain.contains("not encrypted"), "{plain}");
+        assert!(!ask("https://git.example.invalid/a/b").contains("not encrypted"));
+    }
+
+    #[test]
     fn states_where_a_new_project_goes() {
         let parent = Path::new("Documenti");
         let [question, ..] = create_question("en", parent, " Tesi ").unwrap();
