@@ -1488,6 +1488,9 @@ dialog:modal ~ dialog::backdrop {
   align-items: center;
   gap: 8px 12px;
   margin-top: 24px;
+}
+
+#start-missing-text {
   color: var(--change);
 }
 
@@ -1498,16 +1501,18 @@ dialog:modal ~ dialog::backdrop {
 
 .foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .foot #theme {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 150px;
 }
 
 .foot button {
   flex: none;
+  width: auto;
+  border: 1px solid var(--edge);
   height: 32px;
   padding: 0 8px;
 }
