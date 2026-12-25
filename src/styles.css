@@ -122,6 +122,7 @@ button.primary:hover {
 }
 
 #project-name {
+  min-width: 8ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -133,6 +134,10 @@ header button {
 
 #status {
   flex: 1;
+  min-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-align: right;
   color: var(--muted);
 }
@@ -430,6 +435,36 @@ nav button[data-comments]::after {
   flex: 1;
   min-height: 0;
   position: relative;
+  /* Keeps the z-index of the zoom buttons below the panels of the window. */
+  isolation: isolate;
+}
+
+/* Clear of both scrollbars. */
+#zoom {
+  position: absolute;
+  z-index: 10;
+  right: 28px;
+  bottom: 24px;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+}
+
+#zoom button {
+  min-width: 32px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+}
+
+#zoom button[aria-disabled="true"] {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* The viewer needs an absolute container. */
@@ -443,6 +478,8 @@ nav button[data-comments]::after {
 
 #pdf-pages .pdfViewer {
   color-scheme: light;
+  /* So that the zoom buttons do not cover the end of the last page. */
+  padding-bottom: 56px;
 }
 
 #pdf-pages .page {
@@ -701,7 +738,8 @@ dialog p:empty {
   gap: 8px;
 }
 
-.choice button[aria-pressed="true"] {
+.choice button[aria-pressed="true"],
+#spelling[aria-pressed="true"] {
   background: var(--selected);
   border-color: var(--blue);
 }
@@ -749,6 +787,22 @@ ins {
   text-decoration: none;
 }
 
+#outline {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+#outline p {
+  margin: 0;
+  padding: 0 8px 8px;
+  color: var(--muted);
+}
+
+#outline p:empty {
+  display: none;
+}
+
 .tools {
   margin-bottom: 8px;
   padding-bottom: 8px;
@@ -782,6 +836,27 @@ nav button.more {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* A <details> has no gap to take back. */
+#setup-advanced label {
+  margin: 12px 0 0;
+}
+
+@media (max-width: 900px) {
+  #project header {
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  /* The room goes to the name and the status. */
+  #project header .brand {
+    display: none;
+  }
+
+  #project header button {
+    padding: 0 8px;
+  }
 }
 
 /* Next to the text, not over it. */

@@ -34,7 +34,7 @@
         <button id="open-save" data-t="save.open"></button>
         <button id="open-sync" class="primary" data-t="sync.open"></button>
       </header>
-      <nav data-t-label="files.title">
+      <nav data-t-label="nav.label">
         <h2 data-t="files.title"></h2>
         <div class="tools">
           <button id="new-file" data-t="files.newFile"></button>
@@ -42,9 +42,16 @@
           <button id="add-files" data-t="files.add"></button>
           <button id="open-search" data-t="search.open" title="Ctrl+Shift+F"></button>
           <button id="resolved" aria-pressed="false" hidden></button>
+          <button id="spelling" data-t="spelling.toggle" aria-pressed="true" hidden></button>
         </div>
         <ul id="files"></ul>
         <p id="comments-unread"></p>
+        <div id="outline" hidden>
+          <h2 id="outline-title" data-t="outline.title"></h2>
+          <p id="words"></p>
+          <p id="outline-note"></p>
+          <ul id="outline-list" aria-labelledby="outline-title"></ul>
+        </div>
       </nav>
       <main>
         <p id="hint" data-t="editor.hint"></p>
@@ -56,12 +63,18 @@
           <button id="pdf-stop" data-t="pdf.stop" hidden></button>
           <button id="pdf-show" data-t="pdf.show" title="Ctrl+Shift+Enter" hidden></button>
           <button id="pdf-compile" data-t="pdf.compile" title="Ctrl+Enter"></button>
+          <button id="pdf-download" data-t="pdf.download" hidden></button>
           <button id="pdf-options" data-t="pdf.options" data-t-label="pdf.optionsTitle" hidden></button>
         </div>
         <p id="pdf-note" role="status"></p>
         <ul id="pdf-problems" hidden></ul>
         <div class="pages">
-          <div id="pdf-pages" tabindex="0"><div class="pdfViewer"></div></div>
+          <div id="zoom" role="group" data-t-label="zoom.group" hidden>
+            <button id="pdf-zoom-out" data-t-label="zoom.out">−</button>
+            <button id="pdf-fit"></button>
+            <button id="pdf-zoom-in" data-t-label="zoom.in">+</button>
+          </div>
+          <div id="pdf-pages" tabindex="0" role="group" data-t-label="pdf.pages"><div class="pdfViewer"></div></div>
         </div>
       </section>
     </div>
@@ -112,15 +125,21 @@
         <select id="setup-main" aria-describedby="setup-main-hint"></select>
         <p id="setup-main-hint"></p>
         <label for="setup-engine" data-t="setup.engine"></label>
-        <select id="setup-engine" aria-describedby="setup-engine-hint setup-opens">
+        <select id="setup-engine" aria-describedby="setup-engine-hint setup-lualatex-off setup-opens">
           <option value="pdflatex" data-t="engine.pdflatex"></option>
           <option value="xelatex" data-t="engine.xelatex"></option>
           <option value="lualatex" data-t="engine.lualatex"></option>
         </select>
         <p id="setup-engine-hint" data-t="setup.engineHint"></p>
+        <p id="setup-lualatex-off"></p>
         <p id="setup-opens"></p>
         <button class="primary" aria-describedby="setup-opens" data-t="setup.apply"></button>
       </form>
+      <details id="setup-advanced">
+        <summary data-t="setup.advanced"></summary>
+        <label class="check"><input id="setup-lualatex" type="checkbox" aria-describedby="setup-lualatex-hint" /><span data-t="setup.lualatex"></span></label>
+        <p id="setup-lualatex-hint" data-t="setup.lualatexHint"></p>
+      </details>
       <p id="setup-problem" class="problem" role="alert"></p>
     </dialog>
 

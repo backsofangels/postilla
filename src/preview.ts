@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { explain, language, t } from "./i18n";
-import type { Engine } from "./magic";
-import { PdfView } from "./pdf";
+import { PdfView, type Point } from "./pdf";
 import { findProblems, type Problem } from "./problems";
 import type { Place } from "./reveal";
 
@@ -11,10 +10,10 @@ interface Outcome {
   pdf: boolean;
   missing_tool: string | null;
   log: string;
-  requested: Engine;
-  used: Engine | "tectonic";
   /** Nothing ran: the user has to trust the project first. */
   needs_permission: boolean;
+  /** Nothing ran: the article asks for LuaLaTeX, which is off. */
+  lualatex_off: boolean;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -24,7 +23,11 @@ const LONG = 8000;
 
 /** The PDF next to the text: compiles, shows the result and explains the errors. */
 export class Preview {
-  #pdf = new PdfView($("pdf-pages") as HTMLDivElement);
+  #pdf = new PdfView(
+    $("pdf-pages") as HTMLDivElement,
+    (point) => this.#find(point),
+    () => this.#showZoom(),
+  );
   /** The document in view, and whether its PDF came from a run without errors. */
   #main = "";
   #shown: "none" | "partial" | "good" = "none";
@@ -40,6 +43,8 @@ export class Preview {
   #project = 0;
   /** The last request to show a line: only its answer counts. */
   #request = 0;
+  /** While the pages and the data about them may belong to two different runs. */
+  #loading = false;
   #noteFrame = 0;
   /** Said by the next run, which otherwise empties the note. */
   #nextNote = "";
@@ -47,6 +52,8 @@ export class Preview {
   #waiting = "";
   /** While the dialog that asks for it is open. */
   #asking = false;
+  /** While the dialog that saves the PDF is open. */
+  #downloading = false;
 
   constructor(
     private openAt: (path: string, line: number) => void,
@@ -57,6 +64,19 @@ export class Preview {
       this.#again = false;
       invoke("stop_compile");
     };
+    $("pdf-download").onclick = () => this.#download();
+    $("pdf-zoom-out").onclick = () => this.#zoomBy(-1);
+    $("pdf-zoom-in").onclick = () => this.#zoomBy(1);
+    $("pdf-fit").onclick = () => this.#fit();
+    $("pdf-pages").closest("section")!.addEventListener("keydown", (event) => {
+      const { key, ctrlKey, metaKey, altKey } = event;
+      if (!(ctrlKey || metaKey) || altKey || !this.hasPdf) return;
+      if (key === "+" || key === "=") this.#zoomBy(1);
+      else if (key === "-") this.#zoomBy(-1);
+      else if (key === "0") this.#fit();
+      else return;
+      event.preventDefault();
+    });
     this.#showEmpty();
   }
 
@@ -97,6 +117,22 @@ export class Preview {
     }
   }
 
+  /** Opens the line that is printed at `point`. */
+  async #find({ page, x, y }: Point) {
+    if (this.#shown === "none" || this.#loading) return;
+    const request = ++this.#request;
+    this.#note("");
+    this.#pdf.unmark();
+    try {
+      const source = await invoke<{ path: string; line: number } | null>("find_in_source", { page, x, y });
+      if (request !== this.#request || !this.hasPdf) return;
+      if (source) this.openAt(source.path, source.line);
+      else this.#note(t("pdf.noSource"));
+    } catch (error) {
+      if (request === this.#request) this.#note(explain(error));
+    }
+  }
+
   /** Written a frame later, so that the same sentence is announced again. */
   #note(text: string, unseen = false) {
     cancelAnimationFrame(this.#noteFrame);
@@ -108,7 +144,47 @@ export class Preview {
 
   #show(shown: "none" | "partial" | "good") {
     this.#shown = shown;
+    $("pdf-download").hidden = $("zoom").hidden = shown === "none";
     this.shownChanged();
+  }
+
+  async #download() {
+    if (this.#downloading) return;
+    this.#downloading = true;
+    const project = this.#project;
+    try {
+      const file = await invoke<string | null>("save_pdf");
+      if (file && project === this.#project) this.#note(t("pdf.downloaded", { file }));
+    } catch (error) {
+      if (project === this.#project) this.#note(explain(error));
+    } finally {
+      this.#downloading = false;
+    }
+  }
+
+  #zoomBy(direction: 1 | -1) {
+    if (this.#pdf.zoomBy(direction)) this.#sayZoom();
+  }
+
+  #fit() {
+    this.#pdf.fit();
+    this.#sayZoom();
+  }
+
+  /** Only after the user zooms: compiling and resizing stay silent. */
+  #sayZoom() {
+    const zoom = this.#pdf.zoom;
+    if (zoom) this.#note(t("zoom.level", { n: String(zoom.percent) }), true);
+  }
+
+  #showZoom() {
+    const zoom = this.#pdf.zoom;
+    if (!zoom) return;
+    const n = String(zoom.percent);
+    $("pdf-fit").textContent = `${n}%`;
+    $("pdf-fit").ariaLabel = t("zoom.fit", { n });
+    $("pdf-zoom-out").ariaDisabled = String(!zoom.canZoomOut);
+    $("pdf-zoom-in").ariaDisabled = String(!zoom.canZoomIn);
   }
 
   /** Compiles only if `path` belongs to another document than the one in view, or that one is old. */
@@ -165,6 +241,7 @@ export class Preview {
     this.forget();
     this.#show("none");
     this.#pdf.clear();
+    this.#pdf.fit();
     this.#showEmpty();
   }
 
@@ -214,6 +291,27 @@ export class Preview {
     $("pdf-problems").hidden = false;
   }
 
+  /** The PDF in view stays as it is. */
+  #refuse(main: string) {
+    const below = main === this.#main ? { none: "", partial: t("pdf.partial"), good: t("pdf.keptLast") }[this.#shown] : "";
+    this.#say(`${t("pdf.lualatexOff", { file: main })} ${below}`.trim());
+    const item = document.createElement("li");
+    item.className = "notice";
+    item.append(this.#xelatexButton(main));
+    $("pdf-problems").replaceChildren(item);
+    $("pdf-problems").hidden = false;
+  }
+
+  #xelatexButton(main: string) {
+    return this.#button(t("tex.useXelatex"), async () => {
+      const failed = await this.useXelatex(main);
+      if (!failed) return;
+      // The run that was cut short to write the choice starts again.
+      this.#nextNote = failed;
+      this.compile(this.#path);
+    });
+  }
+
   /** Rust asks and remembers the answer, until a project is opened again. */
   async #askTrust() {
     if (this.#asking) return;
@@ -248,6 +346,7 @@ export class Preview {
   async #showOutcome(outcome: Outcome, project: number) {
     if (outcome.needs_permission) return this.#ask(outcome);
     this.#waiting = "";
+    if (outcome.lualatex_off) return this.#refuse(outcome.main);
     if (outcome.main !== this.#main) {
       this.#main = outcome.main;
       this.#show("none");
@@ -257,9 +356,11 @@ export class Preview {
     let unreadable = false;
     if (outcome.ok || (outcome.pdf && this.#shown !== "good")) {
       try {
+        this.#loading = true;
         const data = await invoke<ArrayBuffer>("read_pdf");
         if (project !== this.#project) return;
         await this.#pdf.show(data);
+        this.#loading = false;
         // An answer still on its way was found in the old PDF.
         this.#request++;
         this.#show(outcome.ok ? "good" : "partial");
@@ -267,6 +368,8 @@ export class Preview {
         unreadable = true;
       }
       if (project !== this.#project) return;
+      // Rust would save the new bytes, which cannot be read.
+      if (unreadable) $("pdf-download").hidden = true;
     }
 
     const file = outcome.main;
@@ -278,7 +381,7 @@ export class Preview {
     this.#list(outcome);
   }
 
-  #list({ ok, main, log, missing_tool, requested, used }: Outcome) {
+  #list({ ok, main, log, missing_tool }: Outcome) {
     const items: HTMLElement[] = [];
     if (missing_tool) items.push(this.#item(t("tex.missingTool", { name: missing_tool })));
     const problems = findProblems(log);
@@ -286,25 +389,11 @@ export class Preview {
     const folder = main.slice(0, main.lastIndexOf("/") + 1);
     for (const problem of problems) {
       const item = this.#problem(problem, folder);
-      if (problem.key === "tex.needsUnicode") {
-        const use = async () => {
-          const failed = await this.useXelatex(main);
-          if (!failed) return;
-          // The run that was cut short to write the choice starts again.
-          this.#nextNote = failed;
-          this.compile(this.#path);
-        };
-        item.append(this.#button(t("tex.useXelatex"), use));
-      }
+      if (problem.key === "tex.needsUnicode") item.append(this.#xelatexButton(main));
       items.push(item);
     }
     // Notices alone do not explain a failure.
     if (!ok && items.every((item) => item.classList.contains("notice"))) items.unshift(this.#item(t("tex.unknown")));
-    if (requested === "lualatex" && used === "tectonic") {
-      const item = this.#item(t("tex.luaWithTectonic"));
-      item.className = "notice";
-      items.push(item);
-    }
     $("pdf-problems").replaceChildren(...items);
     $("pdf-problems").hidden = !items.length;
   }
