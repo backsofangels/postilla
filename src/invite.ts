@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type Account, askAccount, hasAccounts } from "./account";
 import { GITHUB, invitationPage, placeOf, serverOf, webAddress } from "./address";
-import { type Key, t } from "./i18n";
+import { type Key, language, t } from "./i18n";
 import { reason } from "./sync";
 import { $, busy, copy, visible } from "./window";
 
@@ -147,7 +147,7 @@ export class Invite {
     let problem: unknown;
     await busy(this.#dialog, async () => {
       try {
-        if (person) invited = await invoke<Invited>("invite", { who });
+        if (person) invited = await invoke<Invited>("invite", { who, interface: language });
         else found = await invoke<Person>("find_person", { who });
       } catch (error) {
         problem = error;
@@ -157,6 +157,8 @@ export class Invite {
       if (await this.#signIn()) return this.#run();
       return;
     }
+    // The user said no in the question.
+    if (problem === "stopped") return;
     if (problem) return this.#explain(problem, who);
     if (found) this.#confirm(found);
     if (invited && person) this.#finish(invited, person);

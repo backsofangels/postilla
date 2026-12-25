@@ -466,3 +466,14 @@ fn what_holds_a_secret_cannot_be_printed() {
     let speaks = [Probe::<Login>::SPEAKS, Probe::<Grant>::SPEAKS, Probe::<Device>::SPEAKS, Probe::<Accounts>::SPEAKS];
     assert_eq!((Probe::<Account>::SPEAKS, speaks), (true, [false; 4]));
 }
+
+#[test]
+fn another_server_needs_a_yes_once() {
+    let accounts = Accounts::default();
+    assert_eq!(accounts.unapproved("github.com"), Ok(None));
+    assert_eq!(accounts.unapproved("gitlab.com"), Ok(None));
+    let server = accounts.unapproved("Git.Example.invalid").unwrap().unwrap();
+    assert_eq!(server, "https://git.example.invalid");
+    accounts.approve(server);
+    assert_eq!(accounts.unapproved("git.example.invalid/a/b"), Ok(None));
+}

@@ -1,7 +1,7 @@
 //! Who the user is on GitHub, on GitLab, or on another GitLab. The tokens stay in the keychain of the computer,
 //! and each one goes only to the server that gave it. The web side never sees one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -139,6 +139,8 @@ pub struct Accounts {
     /// A renewal ends the token before it, so two together would sign the user out.
     turn: Mutex<()>,
     sign_in: Mutex<Option<SignIn>>,
+    /// Other servers the user said yes to, until the app closes.
+    approved: Mutex<BTreeSet<String>>,
 }
 
 impl Default for Accounts {
@@ -184,6 +186,7 @@ impl Accounts {
             open: Mutex::default(),
             turn: Mutex::default(),
             sign_in: Mutex::default(),
+            approved: Mutex::default(),
         }
     }
 
@@ -216,6 +219,21 @@ impl Accounts {
 
     fn client(&self, server: &str) -> &'static str {
         [&self.github, &self.gitlab].into_iter().find(|place| place.server == server).map_or("", |place| place.client)
+    }
+
+    /// The server to ask the user about before anything goes there: none of the two services everybody
+    /// uses, without an account, and not yet approved.
+    pub fn unapproved(&self, server: &str) -> Result<Option<String>, Error> {
+        let server = self.service(server)?.server;
+        let known = self.known_kind(&server).is_some()
+            || self.known().contains_key(&server)
+            || self.open.lock().unwrap().contains_key(&server)
+            || self.approved.lock().unwrap().contains(&server);
+        Ok((!known).then_some(server))
+    }
+
+    pub fn approve(&self, server: String) {
+        self.approved.lock().unwrap().insert(server);
     }
 
     /// The kind of the two services everybody uses.

@@ -452,5 +452,14 @@
   "invite.confirm": "Invite {who}",
   "invite.expires": "The invitation expires after about a week: if needed, repeat it from here.",
   "invite.already": "{who} is already part of the project, or has an invitation still to accept. To help them start, send them the message below.",
-  "invite.notOwner": "The account {user} cannot invite other people to this project. Ask whoever created it to invite {who}."
+  "invite.notOwner": "The account {user} cannot invite other people to this project. Ask whoever created it to invite {who}.",
+  "native.host": "Postilla does not know the server {host} yet. Contact it? Continue only if you know it.",
+  "native.hostConfirm": "Contact it",
+  "native.link": "The text of the project will be sent to this address: {address}. Continue only if you know who reads there.",
+  "native.linkHttp": "The text of the project will be sent to this address: {address}. The connection is not encrypted: anyone on the same network can read and change what goes through, password included. Continue only if there is no address that starts with https://.",
+  "native.linkConfirm": "Send",
+  "native.share": "Create a private project on {server}, with the account {user}, named \"{name}\", and send the text there?",
+  "native.shareConfirm": "Create and send",
+  "native.invite": "Give {who} access to the project {path} on {server}?",
+  "native.inviteConfirm": "Invite"
 }

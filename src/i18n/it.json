@@ -452,5 +452,14 @@
   "invite.confirm": "Invita {who}",
   "invite.expires": "L'invito scade dopo circa una settimana: se serve, ripetilo da qui.",
   "invite.already": "{who} partecipa già al progetto, oppure ha un invito ancora da accettare. Se serve aiuto per cominciare, manda il messaggio qui sotto.",
-  "invite.notOwner": "L'account {user} non può invitare altre persone in questo progetto. Chiedi a chi lo ha creato di invitare {who}."
+  "invite.notOwner": "L'account {user} non può invitare altre persone in questo progetto. Chiedi a chi lo ha creato di invitare {who}.",
+  "native.host": "Postilla non conosce ancora il server {host}. Lo contatto? Continua solo se lo conosci.",
+  "native.hostConfirm": "Contatta",
+  "native.link": "Il testo del progetto va a questo indirizzo: {address}. Continua solo se sai chi legge lì.",
+  "native.linkHttp": "Il testo del progetto va a questo indirizzo: {address}. Il collegamento non è cifrato: chi è sulla stessa rete può leggere e cambiare quello che passa, password compresa. Continua solo se non c'è un indirizzo che comincia con https://.",
+  "native.linkConfirm": "Invia",
+  "native.share": "Creo su {server}, con l'account {user}, un progetto privato di nome «{name}» e ci invio il testo?",
+  "native.shareConfirm": "Crea e invia",
+  "native.invite": "Do a {who} l'accesso al progetto {path} su {server}?",
+  "native.inviteConfirm": "Invita"
 }

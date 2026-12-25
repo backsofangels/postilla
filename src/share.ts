@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type Account, allAccounts, askAccount } from "./account";
 import { GITHUB, GITLAB, placeOf, serverOf } from "./address";
 import { withAuthor } from "./author";
-import { explain, type Key, t } from "./i18n";
+import { explain, type Key, language, t } from "./i18n";
 import { reason, type Synced } from "./sync";
 import { fileList, type Status } from "./versions";
 import { $, busy, visible } from "./window";
@@ -135,8 +135,8 @@ export class Share {
         const done = await this.project.changing(async () => {
           await withAuthor(async (author) => {
             result = linked
-              ? await invoke<Synced>("link_project", { address, ...words, author })
-              : await invoke<Synced>("share_project", { server, name, ...words, author });
+              ? await invoke<Synced>("link_project", { address, ...words, author, interface: language })
+              : await invoke<Synced>("share_project", { server, name, ...words, author, interface: language });
           });
         });
         // The reason is in the window behind.

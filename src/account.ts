@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { GITHUB, GITLAB, needsKey, placeOf, serverOf } from "./address";
-import { explain, type Key, t } from "./i18n";
+import { explain, type Key, language, t } from "./i18n";
 import { $, busy, copy, element, visible } from "./window";
 
 export interface Account {
@@ -28,12 +28,14 @@ interface Code {
 export const allAccounts = () => invoke<Account[]>("accounts").catch((): Account[] => []);
 
 /** Whether people sign in to this server from Postilla. */
-export async function hasAccounts(server: string) {
+export async function hasAccounts(server: string, quiet = false) {
   if (server === GITHUB || server === GITLAB) return true;
   try {
-    await invoke("sign_in_ways", { server });
+    await invoke("sign_in_ways", { server, language, quiet });
     return true;
   } catch (error) {
+    // A server nobody approved yet. Quiet: offer to sign in, the question comes then. Asked: the user said no.
+    if (error === "stopped") return quiet;
     // Postilla never sends an account to a server without https, so there it is as if there were none.
     return !["service", "insecure", "bad_address"].includes(error as string);
   }
@@ -46,7 +48,7 @@ export async function accessFor(error: unknown, address: string): Promise<Access
   if (error === "sign_in_again") return { server };
   const account = (await allAccounts()).find((account) => account.server === server);
   if (account) return { server, user: account.user };
-  return (await hasAccounts(server)) ? { server } : undefined;
+  return (await hasAccounts(server, true)) ? { server } : undefined;
 }
 
 /** Shows or hides a button that leads to the account. */
@@ -243,7 +245,7 @@ class SignIn {
     this.#view = view;
     this.#again = () => this.#enter(server, view);
     try {
-      const ways = await invoke<{ server: string; browser: boolean }>("sign_in_ways", { server });
+      const ways = await invoke<{ server: string; browser: boolean }>("sign_in_ways", { server, language });
       if (step !== this.#step) return;
       this.#server = ways.server;
       $("account-title").textContent = t("account.signInTo", { place: placeOf(ways.server) });
@@ -251,6 +253,8 @@ class SignIn {
       else this.#keyView();
     } catch (error) {
       if (step !== this.#step) return;
+      // The user said no in the question.
+      if (error === "stopped") return view === "list" ? this.#dialog.close() : undefined;
       this.#server = serverOf(server);
       if (view === "list") $("account-title").textContent = t("account.signInTo", { place: placeOf(this.#server) });
       this.#fail(error);
@@ -266,7 +270,7 @@ class SignIn {
     const place = placeOf(this.#server);
     $("account-status").textContent = t("account.preparing", { place });
     try {
-      const { code, page, minutes } = await this.#ordered<Code>("start_sign_in", { server: this.#server });
+      const { code, page, minutes } = await this.#ordered<Code>("start_sign_in", { server: this.#server, language });
       if (step !== this.#step) return;
       this.#page = page.replace(/^https:\/\//, "");
       this.#minutes = minutes;
@@ -313,7 +317,7 @@ class SignIn {
     this.#clear();
     this.#keyPageOpened = true;
     try {
-      await invoke("open_key_page", { server: this.#server });
+      await invoke("open_key_page", { server: this.#server, language });
     } catch {
       if (step === this.#step) this.#say(t("account.notOpened", { page: this.#server.replace("https://", "") }));
     }
@@ -329,7 +333,7 @@ class SignIn {
       this.#clear();
       $("account-status").textContent = t("account.checking");
       try {
-        account = await invoke<Account>("sign_in_with_key", { server: this.#server, key });
+        account = await invoke<Account>("sign_in_with_key", { server: this.#server, key, language });
       } catch (error) {
         problem = error;
       }

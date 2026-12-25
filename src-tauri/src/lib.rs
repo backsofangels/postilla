@@ -348,6 +348,11 @@ const LUALATEX: [&str; 3] = ["lualatex.warning", "lualatex.allow", "files.keep"]
 const DOWNLOAD: [&str; 3] = ["shared.warning", "shared.confirm", "files.keep"];
 const DOWNLOAD_HTTP: [&str; 3] = ["shared.httpWarning", "shared.confirm", "files.keep"];
 const CREATE: [&str; 3] = ["project.warning", "project.confirm", "files.keep"];
+const HOST: [&str; 3] = ["native.host", "native.hostConfirm", "files.keep"];
+const LINK: [&str; 3] = ["native.link", "native.linkConfirm", "files.keep"];
+const LINK_HTTP: [&str; 3] = ["native.linkHttp", "native.linkConfirm", "files.keep"];
+const SHARE: [&str; 3] = ["native.share", "native.shareConfirm", "files.keep"];
+const INVITE: [&str; 3] = ["native.invite", "native.inviteConfirm", "files.keep"];
 
 /// Asks here, with words the web side cannot change. True if the open project is now trusted.
 #[tauri::command(async)]
@@ -580,13 +585,48 @@ fn accounts(accounts: State<Arc<Accounts>>) -> Vec<Account> {
     accounts.all()
 }
 
+/// The web side alone cannot have the computer contact a server it does not know yet.
+/// `quiet`: nobody asked for anything, so no question either.
+fn allow_host(
+    window: WebviewWindow,
+    accounts: &Accounts,
+    server: &str,
+    language: &str,
+    quiet: bool,
+) -> Result<(), Error> {
+    let Some(server) = accounts.unapproved(server)? else { return Ok(()) };
+    if quiet {
+        return Err(Error::Stopped);
+    }
+    let [question, yes, no] = dialog_texts(language, HOST)?;
+    let host = server.split_once("://").map_or(&*server, |(_, host)| host);
+    if !confirm(window, question.replace("{host}", host), yes, no) {
+        return Err(Error::Stopped);
+    }
+    accounts.approve(server);
+    Ok(())
+}
+
 #[tauri::command(async)]
-fn sign_in_ways(accounts: State<Arc<Accounts>>, server: &str) -> Result<Ways, Error> {
+fn sign_in_ways(
+    window: WebviewWindow,
+    accounts: State<Arc<Accounts>>,
+    server: &str,
+    language: &str,
+    quiet: Option<bool>,
+) -> Result<Ways, Error> {
+    allow_host(window, &accounts, server, language, quiet.unwrap_or(false))?;
     accounts.ways(server)
 }
 
 #[tauri::command(async)]
-fn start_sign_in(accounts: State<Arc<Accounts>>, server: &str) -> Result<Code, Error> {
+fn start_sign_in(
+    window: WebviewWindow,
+    accounts: State<Arc<Accounts>>,
+    server: &str,
+    language: &str,
+) -> Result<Code, Error> {
+    allow_host(window, &accounts, server, language, false)?;
     accounts.start_sign_in(server)
 }
 
@@ -607,12 +647,25 @@ fn stop_sign_in(accounts: State<Arc<Accounts>>) {
 }
 
 #[tauri::command(async)]
-fn open_key_page(accounts: State<Arc<Accounts>>, server: &str) -> Result<(), Error> {
+fn open_key_page(
+    window: WebviewWindow,
+    accounts: State<Arc<Accounts>>,
+    server: &str,
+    language: &str,
+) -> Result<(), Error> {
+    allow_host(window, &accounts, server, language, false)?;
     tools::browse(&accounts.key_page(server)?)
 }
 
 #[tauri::command(async)]
-fn sign_in_with_key(accounts: State<Arc<Accounts>>, server: &str, key: &str) -> Result<Account, Error> {
+fn sign_in_with_key(
+    window: WebviewWindow,
+    accounts: State<Arc<Accounts>>,
+    server: &str,
+    key: &str,
+    language: &str,
+) -> Result<Account, Error> {
+    allow_host(window, &accounts, server, language, false)?;
     accounts.sign_in_with_key(server, key)
 }
 
@@ -632,40 +685,84 @@ fn list_projects(
     service.projects(&login.token, query, page)
 }
 
+/// Whether `text` can be shown in a question without hiding or reordering parts of it.
+fn showable(text: &str) -> bool {
+    let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    !text.chars().any(|c| c.is_control() || hidden(c))
+}
+
+fn link_question(language: &str, address: &str) -> Result<[String; 3], Error> {
+    let keys = if address.starts_with("http://") { LINK_HTTP } else { LINK };
+    let [question, yes, no] = dialog_texts(language, keys)?;
+    Ok([question.replace("{address}", address), yes, no])
+}
+
+fn account_on(accounts: &Accounts, server: &str) -> Result<Account, Error> {
+    accounts.all().into_iter().find(|account| account.server == server).ok_or(Error::SignInAgain)
+}
+
 /// `stop_sync` stops it. After an error the project is still only on this computer.
+/// Asked here first, with exactly what is then used.
 #[tauri::command]
 async fn share_project(
+    window: WebviewWindow,
     app: AppHandle,
     server: String,
     name: String,
     message: String,
     joined: String,
     author: Option<Author>,
+    interface: String,
 ) -> Result<Synced, Error> {
-    sending(app, move |repository| repository.share(&server, &name, &message, &joined, author)).await
+    let accounts = app.state::<Arc<Accounts>>().inner().clone();
+    let server = accounts.service(&server)?.server;
+    let name = name.trim().to_owned();
+    services::Service::check_name(&name)?;
+    let user = account_on(&accounts, &server)?.user;
+    let [question, yes, no] = dialog_texts(&interface, SHARE)?;
+    let question = question.replace("{server}", &server).replace("{user}", &user).replace("{name}", &name);
+    let shown = server.clone();
+    let ask = move || {
+        let same = confirm(window, question, yes, no) && account_on(&accounts, &shown)?.user == user;
+        if same { Ok(()) } else { Err(Error::Stopped) }
+    };
+    sending(app, ask, move |repository| repository.share(&server, &name, &message, &joined, author)).await
 }
 
 /// Like `share_project`, towards an empty project that already exists.
 #[tauri::command]
 async fn link_project(
+    window: WebviewWindow,
     app: AppHandle,
     address: String,
     message: String,
     joined: String,
     author: Option<Author>,
+    interface: String,
 ) -> Result<Synced, Error> {
-    sending(app, move |repository| repository.link(&address, &message, &joined, author)).await
+    let address = versions::clean(&address).filter(|address| showable(address)).ok_or(Error::BadAddress)?;
+    let [question, yes, no] = link_question(&interface, &address)?;
+    let ask = move || if confirm(window, question, yes, no) { Ok(()) } else { Err(Error::Stopped) };
+    sending(app, ask, move |repository| repository.link(&address, &message, &joined, author)).await
 }
 
 /// Sharing can receive files too, so like `sync` it takes back the permission if any changed.
 async fn sending(
     app: AppHandle,
+    ask: impl FnOnce() -> Result<(), Error> + Send + 'static,
     work: impl FnOnce(&mut Repository<'_>) -> Result<Synced, Error> + Send + 'static,
 ) -> Result<Synced, Error> {
     let handle = app.clone();
     background(app, move |root, versions| {
         let folder = root.get()?;
-        let mut repository = asked(root, versions)?;
+        // Before the turn of Git: the question can stay open for long.
+        ask()?;
+        let mut repository = versions.open(&folder)?;
+        // Another folder may have been opened meanwhile.
+        if root.get()? != folder {
+            return Err(Error::Stopped);
+        }
+        root.allow_git(&folder);
         let stop = || handle.state::<Compiler>().stop();
         root.changing(&folder, stop, || {
             let result = work(&mut repository);
@@ -703,11 +800,31 @@ async fn find_person(app: AppHandle, who: String) -> Result<Person, Error> {
 }
 
 #[tauri::command]
-async fn invite(app: AppHandle, who: String) -> Result<Invitation, Error> {
+async fn invite(window: WebviewWindow, app: AppHandle, who: String, interface: String) -> Result<Invitation, Error> {
+    // It goes in the question: a name or an email has nothing else.
+    if who.len() > 254 || !who.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(Error::NoPerson);
+    }
     let handle = app.clone();
     background(app, move |root, versions| {
+        let folder = root.get()?;
+        // The turn of Git is over before the question.
         let sharing = sharing_in(root, versions, false)?;
-        let (service, login) = handle.state::<Arc<Accounts>>().enter(sharing.server()?)?;
+        let accounts = handle.state::<Arc<Accounts>>();
+        let server = sharing.server()?;
+        let user = account_on(&accounts, server)?.user;
+        if !showable(&sharing.path) {
+            return Err(Error::UnsafeSettings);
+        }
+        let [question, yes, no] = dialog_texts(&interface, INVITE)?;
+        let question = question.replace("{server}", server).replace("{path}", &sharing.path).replace("{who}", &who);
+        if !confirm(window, question, yes, no) || root.get()? != folder {
+            return Err(Error::Stopped);
+        }
+        let (service, login) = accounts.enter(server)?;
+        if login.user != user {
+            return Err(Error::Stopped);
+        }
         service.invite(&login.token, &login.user, &sharing.path, &who)
     })
     .await
@@ -918,7 +1035,7 @@ mod tests {
 
     #[test]
     fn asks_in_both_languages() {
-        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE] {
+        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE, HOST, LINK, LINK_HTTP, SHARE, INVITE] {
             for language in ["it", "en"] {
                 let texts = dialog_texts(language, keys).unwrap();
                 assert!(texts.iter().all(|text| !text.is_empty()), "{language}");
