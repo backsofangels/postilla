@@ -293,7 +293,8 @@ fn compile(
 ) -> Result<Outcome, Error> {
     let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
     let (folder, trusted) = root.current()?;
-    let allowed = Allowed { project: trusted, lualatex: compile::lualatex_allowed(&config_folder(&app)?) };
+    let config = config_folder(&app)?;
+    let allowed = Allowed { project: trusted, config: &config };
     compiler.compile(&folder, path, shown, allowed, &cache)
 }
 
@@ -314,7 +315,7 @@ fn save_pdf(window: WebviewWindow, compiler: State<Compiler>) -> Result<Option<S
         return Ok(None);
     };
     let path = picked.into_path().map_err(|_| Error::Io)?;
-    std::fs::write(&path, bytes)?;
+    project::replace_or_create(&path, &bytes)?;
     Ok(path.file_name().map(|name| name.to_string_lossy().into_owned()))
 }
 
