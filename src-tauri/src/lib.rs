@@ -14,6 +14,7 @@ mod versions;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use comments::{Comments, Message};
 use compile::{Allowed, Compiler, Outcome, Source};
@@ -26,14 +27,23 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use versions::{
-    Author, Change, Comparison, Downloads, Others, Proposal, Resolution, Status, Synced, Version, Versions,
+    Author, Change, Comparison, Downloads, Others, Proposal, Repository, Resolution, Status, Synced, Version, Versions,
 };
 
 /// The open project folder. Only the folder dialog can change it, or a project just downloaded or created
 /// in a new folder, so the web side cannot reach files the user did not choose. With it, whether the user said that
 /// it may run code, which the web side cannot say in their place.
 #[derive(Default)]
-struct Root(Mutex<Option<(PathBuf, bool)>>);
+struct Root(Mutex<Option<OpenFolder>>);
+
+#[derive(Clone)]
+struct OpenFolder {
+    path: PathBuf,
+    trusted: bool,
+    /// Whether the user started something with Git here. Until then Git does not run on its own:
+    /// the settings of a received folder can have it contact a server just by reading them.
+    git: bool,
+}
 
 impl Root {
     fn get(&self) -> Result<PathBuf, Error> {
@@ -42,14 +52,28 @@ impl Root {
 
     /// The folder and whether it is trusted, as they are in the same instant.
     fn current(&self) -> Result<(PathBuf, bool), Error> {
-        self.0.lock().unwrap().clone().ok_or(Error::Missing)
+        let open = self.0.lock().unwrap().clone().ok_or(Error::Missing)?;
+        Ok((open.path, open.trusted))
+    }
+
+    /// The folder, if Git may run in it without the user asking.
+    fn with_git(&self) -> Result<Option<PathBuf>, Error> {
+        let open = self.0.lock().unwrap().clone().ok_or(Error::Missing)?;
+        Ok(open.git.then_some(open.path))
+    }
+
+    fn allow_git(&self, folder: &Path) {
+        if let Some(open) = self.0.lock().unwrap().as_mut().filter(|open| open.path == folder) {
+            open.git = true;
+        }
     }
 
     /// False if `folder` is no longer the open one.
     fn trust(&self, folder: &Path) -> bool {
         match self.0.lock().unwrap().as_mut() {
-            Some((open, trusted)) if open == folder => {
-                *trusted = true;
+            Some(open) if open.path == folder => {
+                open.trusted = true;
+                open.git = true;
                 true
             }
             _ => false,
@@ -58,9 +82,13 @@ impl Root {
 
     /// Returns the folder name.
     fn open(&self, folder: PathBuf) -> Result<String, Error> {
+        self.open_with(folder, false)
+    }
+
+    fn open_with(&self, folder: PathBuf, git: bool) -> Result<String, Error> {
         let folder = folder.canonicalize()?;
         let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
-        *self.0.lock().unwrap() = Some((folder, false));
+        *self.0.lock().unwrap() = Some(OpenFolder { path: folder, trusted: false, git });
         Ok(name)
     }
 }
@@ -120,7 +148,7 @@ fn open_shared(
     address: &str,
     name: &str,
 ) -> Result<String, Error> {
-    root.open(downloads.download(&folder.get(&app)?, address, name)?)
+    root.open_with(downloads.download(&folder.get(&app)?, address, name)?, true)
 }
 
 /// Creates a project from a template in the folder of the shared projects and opens it. Returns its name.
@@ -182,16 +210,14 @@ fn list_comments(root: State<Root>) -> Result<Comments, Error> {
     comments::list(&root.get()?)
 }
 
-#[tauri::command(async)]
-fn add_comment(
-    root: State<Root>,
-    versions: State<Versions>,
-    message: Message,
-    author: Option<Author>,
-) -> Result<(), Error> {
-    let root = root.get()?;
-    let name = versions.open(&root)?.author_name(author)?;
-    comments::add(&root, message, name)
+#[tauri::command]
+async fn add_comment(app: AppHandle, message: Message, author: Option<Author>) -> Result<(), Error> {
+    background(app, move |root, versions| {
+        let root = root.get()?;
+        let name = versions.open(&root)?.author_name(author)?;
+        comments::add(&root, message, name)
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -362,86 +388,93 @@ fn stop_compile(compiler: State<Compiler>) {
     compiler.stop();
 }
 
-#[tauri::command(async)]
-fn versions_status(root: State<Root>, versions: State<Versions>) -> Result<Status, Error> {
-    versions.open(&root.get()?)?.status()
+/// Git commands wait for their turn: on their own threads, so that saving a file never waits with them.
+async fn background<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&Root, &Versions) -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    tauri::async_runtime::spawn_blocking(move || work(&app.state::<Root>(), &app.state::<Versions>()))
+        .await
+        .map_err(|_| Error::Io)?
 }
 
-#[tauri::command(async)]
-fn save_version(
-    root: State<Root>,
-    versions: State<Versions>,
-    message: &str,
-    author: Option<Author>,
-) -> Result<(), Error> {
-    versions.open(&root.get()?)?.save(message, author)
+/// For what the user starts: from then on Git may also run on its own in this folder.
+fn asked<'a>(root: &Root, versions: &'a Versions) -> Result<Repository<'a>, Error> {
+    let folder = root.get()?;
+    let repository = versions.open(&folder)?;
+    root.allow_git(&folder);
+    Ok(repository)
 }
 
-#[tauri::command(async)]
-fn list_versions(root: State<Root>, versions: State<Versions>, skip: usize) -> Result<Vec<Version>, Error> {
-    versions.open(&root.get()?)?.list(skip)
+/// Far more than a real search takes.
+const SEARCH_LIMIT: Duration = Duration::from_secs(10);
+
+fn others_in(root: &Root, versions: &Versions, path: Option<&str>) -> Result<Others, Error> {
+    let Some(folder) = root.with_git()? else { return Ok(Others::default()) };
+    versions.search(&folder, SEARCH_LIMIT, |repository| repository.others(&folder, path))
 }
 
-#[tauri::command(async)]
-fn version_changes(
-    root: State<Root>,
-    versions: State<Versions>,
-    id: &str,
-    with_now: bool,
-) -> Result<Vec<Change>, Error> {
-    versions.open(&root.get()?)?.changes(id, with_now)
+#[tauri::command]
+async fn versions_status(app: AppHandle) -> Result<Status, Error> {
+    background(app, move |root, versions| asked(root, versions)?.status()).await
 }
 
-#[tauri::command(async)]
-fn compare_file(
-    root: State<Root>,
-    versions: State<Versions>,
-    id: &str,
-    with_now: bool,
-    change: Change,
-) -> Result<Comparison, Error> {
-    versions.open(&root.get()?)?.compare(id, with_now, &change)
+#[tauri::command]
+async fn save_version(app: AppHandle, message: String, author: Option<Author>) -> Result<(), Error> {
+    background(app, move |root, versions| versions.open(&root.get()?)?.save(&message, author)).await
+}
+
+#[tauri::command]
+async fn list_versions(app: AppHandle, skip: usize) -> Result<Vec<Version>, Error> {
+    background(app, move |root, versions| asked(root, versions)?.list(skip)).await
+}
+
+#[tauri::command]
+async fn version_changes(app: AppHandle, id: String, with_now: bool) -> Result<Vec<Change>, Error> {
+    background(app, move |root, versions| versions.open(&root.get()?)?.changes(&id, with_now)).await
+}
+
+#[tauri::command]
+async fn compare_file(app: AppHandle, id: String, with_now: bool, change: Change) -> Result<Comparison, Error> {
+    background(app, move |root, versions| versions.open(&root.get()?)?.compare(&id, with_now, &change)).await
 }
 
 /// Returns the files that stopped it, if any.
-#[tauri::command(async)]
-fn restore_version(
-    root: State<Root>,
-    versions: State<Versions>,
-    id: &str,
-    message: &str,
-    before: &str,
+#[tauri::command]
+async fn restore_version(
+    app: AppHandle,
+    id: String,
+    message: String,
+    before: String,
     author: Option<Author>,
 ) -> Result<Vec<String>, Error> {
-    versions.open(&root.get()?)?.restore(id, message, before, author)
+    background(app, move |root, versions| versions.open(&root.get()?)?.restore(&id, &message, &before, author)).await
 }
 
-#[tauri::command(async)]
-fn sync_place(root: State<Root>, versions: State<Versions>) -> Result<String, Error> {
-    versions.open(&root.get()?)?.place()
+#[tauri::command]
+async fn sync_place(app: AppHandle) -> Result<String, Error> {
+    background(app, move |root, versions| asked(root, versions)?.place()).await
 }
 
-#[tauri::command(async)]
-fn sync(
-    root: State<Root>,
-    versions: State<Versions>,
-    message: &str,
-    joined: &str,
+#[tauri::command]
+async fn sync(
+    app: AppHandle,
+    message: String,
+    joined: String,
     resolution: Option<Resolution>,
     author: Option<Author>,
 ) -> Result<Synced, Error> {
-    versions.open(&root.get()?)?.sync(message, joined, resolution, author)
+    background(app, move |root, versions| asked(root, versions)?.sync(&message, &joined, resolution, author)).await
 }
 
-#[tauri::command(async)]
-fn others_changes(root: State<Root>, versions: State<Versions>, path: Option<String>) -> Result<Others, Error> {
-    let root = root.get()?;
-    versions.open(&root)?.others(&root, path.as_deref())
+#[tauri::command]
+async fn others_changes(app: AppHandle, path: Option<String>) -> Result<Others, Error> {
+    background(app, move |root, versions| others_in(root, versions, path.as_deref())).await
 }
 
-#[tauri::command(async)]
-fn others_seen(root: State<Root>, versions: State<Versions>) -> Result<(), Error> {
-    versions.open(&root.get()?)?.others_seen()
+#[tauri::command]
+async fn others_seen(app: AppHandle) -> Result<(), Error> {
+    background(app, move |root, versions| versions.open(&root.get()?)?.others_seen()).await
 }
 
 #[tauri::command(async)]
@@ -533,6 +566,31 @@ mod tests {
         assert!(root.trust(&folder) && root.current().unwrap().1);
         root.open(project.path().to_owned()).unwrap();
         assert!(!root.current().unwrap().1);
+    }
+
+    #[test]
+    fn runs_no_git_until_the_user_asks_for_it() {
+        let project = tempfile::tempdir().unwrap();
+        // Git would refuse this one, so an answer without error also shows that it did not look.
+        std::fs::create_dir(project.path().join(".git")).unwrap();
+        let (root, versions) = (Root::default(), Versions::default());
+        let opened = || versions.opened.load(std::sync::atomic::Ordering::Relaxed);
+        root.open(project.path().to_owned()).unwrap();
+        assert_eq!(others_in(&root, &versions, None), Ok(Others::default()));
+        assert_eq!(opened(), 0);
+        // A project that is refused stays closed to Git.
+        assert_eq!(asked(&root, &versions).err(), Some(Error::UnsafeSettings));
+        assert_eq!(root.with_git(), Ok(None));
+
+        let folder = root.get().unwrap();
+        root.allow_git(project.path().parent().unwrap());
+        assert_eq!(root.with_git(), Ok(None));
+        assert!(root.trust(&folder));
+        assert_eq!(others_in(&root, &versions, None), Err(Error::UnsafeSettings));
+        root.open(folder.clone()).unwrap();
+        assert_eq!(root.with_git(), Ok(None));
+        root.open_with(folder.clone(), true).unwrap();
+        assert_eq!(root.with_git(), Ok(Some(folder)));
     }
 
     #[test]
