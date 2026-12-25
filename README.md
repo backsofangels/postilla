@@ -87,6 +87,8 @@ Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer 
 | [Git](https://git-scm.com/) 2.41 o successivo | Versioni e sincronizzazione | |
 | [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati |
 
+Per installarli c'è una [guida passo passo](https://backsofangels.github.io/postilla/installa/), anche [in inglese](https://backsofangels.github.io/postilla/installa/en/). Dentro Postilla il pannello "Programmi" dice che cosa è già pronto.
+
 Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
 ## Compilare dai sorgenti
@@ -137,6 +139,7 @@ src/                    interfaccia
   i18n/                 testi in italiano e in inglese
   magic.ts              commenti % !TEX root e % !TEX program
   setup.ts              pannello Opzioni: file principale e motore
+  programs.ts           pannello Programmi: Git e MiKTeX presenti o no
 src-tauri/src/
   project.rs, files.rs  lettura, salvataggio e gestione dei file
   search.rs             ricerca nel progetto
@@ -149,6 +152,7 @@ src-tauri/src/
   services.rs           richieste a GitHub e GitLab: progetti, persone, inviti
   comments.rs           commenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
+  installa/             guida all'installazione, pubblicata con GitHub Pages
 design/                 bozzetti
 ```
 

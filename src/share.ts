@@ -3,6 +3,7 @@ import { type Account, allAccounts, askAccount } from "./account";
 import { GITHUB, GITLAB, placeOf, serverOf } from "./address";
 import { withAuthor } from "./author";
 import { explain, type Key, language, t } from "./i18n";
+import { offerPrograms } from "./programs";
 import { reason, type Synced } from "./sync";
 import { fileList, type Status } from "./versions";
 import { $, busy, visible } from "./window";
@@ -68,6 +69,7 @@ export class Share {
       $("share-new-title").textContent = t("share.new", { n: String(changes.length) });
       $("share-files").replaceChildren(...fileList(changes));
     } catch (error) {
+      if (offerPrograms(error)) return;
       problem = explain(error);
     }
     this.#dialog.showModal();
@@ -153,7 +155,11 @@ export class Share {
       if (await this.#signIn(linked ? serverOf(address) : server)) return this.#run();
       return;
     }
-    if (problem) return this.#explain(problem);
+    if (problem) {
+      this.#explain(problem);
+      offerPrograms(problem);
+      return;
+    }
     if (!result) return;
     const place = placeOf(linked ? serverOf(address) : server);
     if (result.problem) {

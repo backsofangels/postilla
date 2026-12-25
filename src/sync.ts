@@ -4,6 +4,7 @@ import { placeOf, serverOf } from "./address";
 import { withAuthor } from "./author";
 import { chooseTexts, type Conflict, type Picks } from "./conflicts";
 import { explain, language, t } from "./i18n";
+import { offerPrograms } from "./programs";
 import type { Sharing } from "./invite";
 import { $, busy, visible } from "./window";
 import { fileList, type Status } from "./versions";
@@ -70,6 +71,7 @@ export class Sync {
       else await this.#run();
     } catch (error) {
       if (error === "no_shared") return this.project.share();
+      if (offerPrograms(error)) return;
       this.#say(reason(error, this.#place), true);
       this.#dialog.showModal();
     }
@@ -115,6 +117,7 @@ export class Sync {
     this.#say(text, !!failure || (!!result && !finished(result)));
     offerAccess($("sync-access"), access);
     (access ? $("sync-access") : $("sync-close")).focus();
+    offerPrograms(failure);
     $("sync-access").onclick = async () => {
       // Then it goes on by itself, with the same words and the same choices.
       if (access && (await askAccount(access.server, !!access.user))) await this.#run(resolution);
