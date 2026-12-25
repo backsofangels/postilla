@@ -467,6 +467,55 @@ fn find_in_source(
     Ok(compiler.find_in_source(&root.get()?, page, x, y))
 }
 
+#[derive(serde::Serialize)]
+struct Programs {
+    git: GitProgram,
+    miktex: MiktexProgram,
+}
+
+#[derive(serde::Serialize)]
+struct GitProgram {
+    state: &'static str,
+    version: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct MiktexProgram {
+    state: &'static str,
+}
+
+/// Looked up again every time: the user may have just installed them.
+fn programs(folders: &[PathBuf], root: Option<&Path>) -> Result<Programs, Error> {
+    let (state, version) = match versions::find_git(folders, root, |command| Ok(tools::quiet(command).output()?))? {
+        versions::Git::Ready(_, _, version) => ("ready", Some(version)),
+        versions::Git::Old(version) => ("old", Some(version)),
+        versions::Git::Broken => ("broken", None),
+        versions::Git::Missing => ("missing", None),
+    };
+    let miktex = MiktexProgram { state: compile::miktex_state(folders, root) };
+    Ok(Programs { git: GitProgram { state, version }, miktex })
+}
+
+/// Does not wait for the turn of Git: the settings must not hang during a synchronisation.
+#[tauri::command]
+async fn check_programs(app: AppHandle) -> Result<Programs, Error> {
+    background(app, |root, _| programs(&tools::search_path(), root.get().ok().as_deref())).await
+}
+
+/// The web side cannot choose the page.
+fn setup_guide(language: &str) -> Result<&'static str, Error> {
+    match language {
+        "it" => Ok("https://backsofangels.github.io/postilla/installa/"),
+        "en" => Ok("https://backsofangels.github.io/postilla/installa/en/"),
+        _ => Err(Error::Missing),
+    }
+}
+
+#[tauri::command(async)]
+fn open_setup_guide(language: &str) -> Result<(), Error> {
+    tools::browse(setup_guide(language)?)
+}
+
 #[tauri::command(async)]
 fn stop_compile(compiler: State<Compiler>) {
     compiler.stop();
@@ -954,6 +1003,8 @@ pub fn run() {
             find_in_pdf,
             find_in_source,
             stop_compile,
+            check_programs,
+            open_setup_guide,
             versions_status,
             save_version,
             list_versions,
@@ -998,6 +1049,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_the_programs_and_the_guide_as_the_web_side_expects() {
+        let found = programs(&[], None).unwrap();
+        let expected = serde_json::json!({"git": {"state": "missing", "version": null}, "miktex": {"state": "missing"}});
+        // MacTeX is also looked for outside the search path.
+        if !cfg!(target_os = "macos") {
+            assert_eq!(serde_json::to_value(found).unwrap(), expected);
+        }
+        assert!(setup_guide("it").unwrap().ends_with("/installa/"));
+        assert!(setup_guide("en").unwrap().ends_with("/installa/en/"));
+        assert!(setup_guide("https://example.com").is_err());
+    }
 
     #[test]
     fn trusts_a_project_only_until_one_is_opened() {
