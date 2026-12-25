@@ -112,6 +112,10 @@ impl Repository<'_> {
         }
         self.check_author(&author)?;
         self.begin()?;
+        self.check_redirects()?;
+        // Also without versions: `.lfsconfig` can already be there.
+        self.check_lfs_here()?;
+        self.refuse_lfs_elsewhere()?;
         let unsaved = self.unsaved()?.0;
         if github {
             self.check_weight(&unsaved.iter().filter(|c| c.kind != Kind::Deleted).map(|c| &*c.path).collect::<Vec<_>>())?;
@@ -122,6 +126,23 @@ impl Repository<'_> {
             self.save(message, author)?;
         }
         Ok(!unsaved.is_empty())
+    }
+
+    /// The folder's own settings must not choose where the text goes.
+    fn check_redirects(&self) -> Result<(), Error> {
+        let listing = super::parts(&self.run(&["config", "--show-scope", "--null", "--list"])?);
+        let redirect = listing.as_chunks::<2>().0.iter().any(|[scope, entry]| {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+            let (section, rest) = key.split_once('.').unwrap_or((key, ""));
+            let name = rest.rsplit_once('.').map_or(rest, |(_, name)| name);
+            matches!(scope.as_str(), "local" | "worktree")
+                && match (section, name) {
+                    ("branch", "remote" | "pushremote") => value != ".",
+                    ("url", "insteadof" | "pushinsteadof") => true,
+                    _ => false,
+                }
+        });
+        if redirect { Err(Error::UnsafeSettings) } else { Ok(()) }
     }
 
     /// Looks at the files of the next version, and at those of every version before it.
@@ -171,6 +192,12 @@ impl Repository<'_> {
         }
         // Refuses to replace one that is already there.
         self.run(&["remote", "add", "origin", address])?;
+        // What is sent next must go there. Before forgetting, so that another try finds the project.
+        let shared = self.shared();
+        if !matches!(&shared, Ok(shared) if shared.remote == "origin") {
+            self.run(&["remote", "remove", "origin"])?;
+            return Err(shared.err().unwrap_or(Error::UnsafeSettings));
+        }
         self.forget_pending()
     }
 
@@ -237,6 +264,32 @@ mod tests {
         let project = Project::empty();
         project.git_init();
         project.git(&["ls-remote", &folder]).lines().filter(|line| line.contains("refs/heads/")).count()
+    }
+
+    #[test]
+    fn a_received_folder_cannot_choose_where_it_is_shared() {
+        let (github, gitlab) = services();
+        let other = "https://example.invalid/x.git";
+        let insteads = [format!("url.{other}.insteadOf"), format!("url.{other}.pushInsteadOf")];
+        for (key, value) in [
+            ("branch.main.remote", other),
+            ("branch.main.pushRemote", other),
+            (&insteads[0], &*github.origin()),
+            (&insteads[1], &*github.origin()),
+        ] {
+            let anna = fresh(&github, &gitlab);
+            anna.git_init();
+            anna.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+            anna.git(&["config", key, value]);
+            anna.git(&["config", "branch.main.merge", "refs/heads/main"]);
+            assert_eq!(share(&anna, &github, "articolo"), Err(Error::UnsafeSettings), "{key}");
+            assert!(github.api().projects.is_empty() && remotes(&anna).is_empty(), "{key}");
+        }
+        // Without versions yet, a `.lfsconfig` is looked at all the same.
+        let anna = fresh(&github, &gitlab);
+        anna.write(".lfsconfig", "[lfs]\nurl = https://example.invalid/lfs\n");
+        assert_eq!(share(&anna, &github, "articolo"), Err(Error::UnsafeSettings));
+        assert!(github.api().projects.is_empty());
     }
 
     #[test]
