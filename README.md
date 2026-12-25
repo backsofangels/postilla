@@ -1,10 +1,16 @@
+<p align="center">
+  <img src="docs/header.webp" alt="Postilla: un foglio di articolo LaTeX con segni di correzione e commenti a margine" width="800">
+</p>
+
 # Postilla
 
+Editor LaTeX per il computer, con commenti a margine e versioni, per scrivere un articolo a più mani attraverso un repository Git, anche se qualcuno Git non lo conosce.
+
+[![CI](https://github.com/backsofangels/postilla/actions/workflows/ci.yml/badge.svg)](https://github.com/backsofangels/postilla/actions/workflows/ci.yml)
 [![Licenza: Apache 2.0](https://img.shields.io/badge/licenza-Apache%202.0-blue)](LICENSE)
+![Piattaforme: Windows, Linux, macOS](https://img.shields.io/badge/piattaforme-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 ![Stato: prototipo](https://img.shields.io/badge/stato-prototipo-orange)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
-
-Editor LaTeX per il computer, open source, con cui un gruppo di ricerca può scrivere un articolo a più mani attraverso un repository Git, anche se qualcuno Git non lo conosce.
 
 Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sotto c'è un normale repository Git, che i colleghi più tecnici possono continuare a usare dal terminale. La compilazione avviene sul computer e non serve un server di Postilla.
 
@@ -18,6 +24,14 @@ Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere c
 - è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS; TeX Live non è ancora stato verificato;
 - un progetto condiviso si apre dall'app, ma per condividerne uno che è solo sul proprio computer serve ancora Git;
 - l'apertura di un progetto condiviso e la sincronizzazione non sono ancora state provate con GitHub, GitLab o un server in rete locale.
+
+## Cosa fa
+
+- **Scrittura**: editor LaTeX con salvataggio automatico, ricerca nel file e nel progetto, suggerimenti per comandi, etichette, file e citazioni.
+- **PDF**: compilazione dopo ogni salvataggio, con il PDF accanto al testo, ed errori di LaTeX spiegati con file e riga.
+- **Collaborazione**: versioni con un nome, sincronizzazione con un pulsante, commenti a margine.
+
+Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 
 ## Funzionalità
 
@@ -47,6 +61,10 @@ Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere c
 
 L'interfaccia è in italiano e in inglese.
 
+## Download
+
+Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer con `npm run tauri build` (vedi [Compilare dai sorgenti](#compilare-dai-sorgenti)), sul sistema a cui sono destinati. I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+
 ## Requisiti
 
 | Programma | A cosa serve | Note |
@@ -58,7 +76,7 @@ Per i file grandi (git-lfs) in un progetto con un file `.lfsconfig` serve Git 2.
 
 Con Tectonic, gli articoli che usano `biblatex` richiedono anche `biber`, da installare a parte.
 
-## Avvio dal codice
+## Compilare dai sorgenti
 
 Servono Node.js 24 (oppure 22, dalla 22.12), Rust installato con [rustup](https://rustup.rs) e i [prerequisiti di Tauri 2](https://v2.tauri.app/start/prerequisites/) per il proprio sistema.
 
@@ -69,7 +87,7 @@ npm install
 npm run tauri dev
 ```
 
-Il primo avvio compila la parte in Rust e può richiedere qualche minuto.
+Il primo avvio compila la parte in Rust e può richiedere qualche minuto. Per il pacchetto da distribuire: `npm run tauri build`.
 
 ### Aprire un progetto condiviso
 
@@ -123,9 +141,9 @@ design/                 bozzetti
 
 L'ultimo comando richiede TeX Live o MiKTeX, e anche Tectonic.
 
-### Controlli automatici e pacchetti
+### Controlli automatici
 
-A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux. Non prepara pacchetti: si costruiscono sul proprio computer con `npm run tauri build`, sul sistema a cui sono destinati. I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux (workflow [CI](.github/workflows/ci.yml)). Non prepara pacchetti.
 
 ## Prossimi passi
 
