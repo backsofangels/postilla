@@ -226,6 +226,18 @@ impl Repository<'_> {
         Ok(Shared { remote, branch, theirs, known })
     }
 
+    /// A folder that reads from one computer and, by its own settings, sends to another is refused.
+    fn check_push_host(&self, remote: &str) -> Result<(), Error> {
+        let key = format!("remote.{remote}.pushurl");
+        let listing = super::parts(&self.run(&["config", "--show-scope", "--null", "--list"])?);
+        let own = listing.as_chunks::<2>().0.iter().any(|[scope, entry]| {
+            matches!(scope.as_str(), "local" | "worktree") && entry.split_once('\n').is_some_and(|(name, _)| name == key)
+        });
+        let (fetch, push) = self.addresses(remote)?;
+        let elsewhere = push.iter().any(|to| fetch.iter().any(|from| super::host(from) != super::host(to)));
+        if own && elsewhere { Err(Error::UnsafeSettings) } else { Ok(()) }
+    }
+
     /// Where the versions go, in words the user can recognise.
     pub fn place(&self) -> Result<String, Error> {
         let remote = self.shared()?.remote;
@@ -263,6 +275,7 @@ impl Repository<'_> {
         author: Option<Author>,
     ) -> Result<Synced, Error> {
         let shared = self.shared()?;
+        self.check_push_host(&shared.remote)?;
         self.refuse_lfs_elsewhere()?;
         if author.is_some() {
             self.check_author(&author)?;
@@ -597,6 +610,13 @@ pub(super) mod tests {
             anna.git(&["config", "--add", "remote.origin.pushurl", address]);
         }
         assert_eq!(anna.open().place(), Err(Error::UnsafeSettings));
+        assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings));
+    }
+
+    #[test]
+    fn does_not_send_to_another_computer_than_the_one_it_reads() {
+        let (anna, _marco) = pair();
+        anna.git(&["config", "remote.origin.pushurl", "https://other.invalid/a"]);
         assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings));
     }
 
