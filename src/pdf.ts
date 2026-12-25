@@ -4,7 +4,7 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, type PDFDocumentLoadi
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import { language, t } from "./i18n";
-import { onPage, onPdf, type Place, scrollBy } from "./reveal";
+import { onPage, onPdf, pickPoint, type Place, scrollBy, zoomStep } from "./reveal";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -27,18 +27,21 @@ export interface Point {
   y: number;
 }
 
-/** Shows a PDF as wide as `container`, and keeps the position when a new one arrives. */
+/** Shows a PDF as wide as `container` or zoomed, and keeps the position when a new one arrives. */
 export class PdfView {
   #viewer: PDFViewer;
   #links: PDFLinkService;
   #task: PDFDocumentLoadingTask | undefined;
   #position = { top: 0, left: 0 };
+  /** The scale chosen by the user. Without one the pages are as wide as the view. */
+  #zoom: number | undefined;
   /** The box around the place in view. */
   #mark: { place: Place; box: HTMLDivElement; fade: Animation } | undefined;
 
   constructor(
     private container: HTMLDivElement,
     private picked: (point: Point) => void,
+    private scaled: () => void,
   ) {
     container.addEventListener("dblclick", ({ target, clientX, clientY }) => {
       // A link has its own action.
@@ -53,14 +56,18 @@ export class PdfView {
     container.addEventListener("keyup", ({ key }) => {
       if (key !== "Enter" || !armed) return;
       armed = false;
-      const view = container.getBoundingClientRect();
+      const { left, top } = container.getBoundingClientRect();
+      const pages = [...container.querySelectorAll(".page")];
       // One third from the left: the middle of a two column page is the gap between them.
-      const x = view.left + container.clientWidth / 3;
-      const y = view.top + container.clientHeight / 2;
-      this.#pick(document.elementFromPoint(x, y), x, y);
+      const point = pickPoint(
+        { left, top, width: container.clientWidth, height: container.clientHeight },
+        pages.map((page) => page.getBoundingClientRect()),
+      );
+      if (point) this.#pick(pages[point.index], point.x, point.y);
     });
     const eventBus = new EventBus();
-    this.#links = new PDFLinkService({ eventBus });
+    // A link of the article must not change the zoom chosen by the user.
+    this.#links = new PDFLinkService({ eventBus, ignoreDestinationZoom: true });
     // An external link would replace the whole app with a web page.
     this.#links.externalLinkEnabled = false;
     this.#viewer = new PDFViewer({
@@ -73,12 +80,13 @@ export class PdfView {
     });
     this.#links.setViewer(this.#viewer);
     eventBus.on("pagesinit", () => {
-      this.#viewer.currentScaleValue = "page-width";
+      this.#viewer.currentScaleValue = String(this.#zoom ?? "page-width");
       container.scrollTo(this.#position);
       container.querySelectorAll(".page").forEach((page, index) => {
         page.ariaLabel = t("pdf.page", { n: String(index + 1) });
       });
     });
+    eventBus.on("scalechanging", () => this.scaled());
     // PDF.js removes from a page what it does not know when it draws the page again.
     eventBus.on("pagerender", ({ pageNumber }: { pageNumber: number }) => this.#place(pageNumber));
     eventBus.on("pagerendered", ({ pageNumber }: { pageNumber: number }) => this.#place(pageNumber));
@@ -87,7 +95,10 @@ export class PdfView {
       // The height also changes when errors appear, but it does not affect the scale.
       if (container.clientWidth === width) return;
       width = container.clientWidth;
-      if (this.#task && width) this.#viewer.currentScaleValue = "page-width";
+      if (!this.#task || !width) return;
+      if (this.#zoom === undefined) this.#viewer.currentScaleValue = "page-width";
+      // The lower limit depends on the width.
+      else this.scaled();
     }).observe(container);
   }
 
@@ -101,6 +112,36 @@ export class PdfView {
     const left = (clientX - rect.left) / rect.width;
     const top = (clientY - rect.top) / rect.height;
     this.picked({ page, ...onPdf(left, top, view.viewport) });
+  }
+
+  /** Undefined until the first page is there. */
+  get zoom() {
+    const page = this.#task && this.#viewer.getPageView(0);
+    if (!page) return;
+    const scale = this.#viewer.currentScale;
+    // The same formula that PDF.js uses for "page-width" without page borders.
+    const fit = (this.container.clientWidth / page.width) * page.scale;
+    return {
+      percent: Math.round(scale * 100),
+      canZoomOut: scale - zoomStep(scale, -1, fit) > 1e-6,
+      canZoomIn: zoomStep(scale, 1, fit) - scale > 1e-6,
+      fit,
+    };
+  }
+
+  /** One step closer or farther. False at a limit. */
+  zoomBy(direction: 1 | -1) {
+    const zoom = this.zoom;
+    if (!zoom || !(direction > 0 ? zoom.canZoomIn : zoom.canZoomOut)) return false;
+    this.#zoom = zoomStep(this.#viewer.currentScale, direction, zoom.fit);
+    this.#viewer.currentScale = this.#zoom;
+    return true;
+  }
+
+  /** Back to pages as wide as the view. */
+  fit() {
+    this.#zoom = undefined;
+    if (this.#task) this.#viewer.currentScaleValue = "page-width";
   }
 
   async show(data: ArrayBuffer) {
@@ -136,6 +177,7 @@ export class PdfView {
     const view = this.container.getBoundingClientRect();
     const rect = box.getBoundingClientRect();
     this.container.scrollTop += scrollBy(rect.top - view.top, rect.height, this.container.clientHeight);
+    this.container.scrollLeft += scrollBy(rect.left - view.left, rect.width, this.container.clientWidth);
     return true;
   }
 

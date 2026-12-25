@@ -430,6 +430,36 @@ nav button[data-comments]::after {
   flex: 1;
   min-height: 0;
   position: relative;
+  /* Keeps the z-index of the zoom buttons below the panels of the window. */
+  isolation: isolate;
+}
+
+/* Clear of both scrollbars. */
+#zoom {
+  position: absolute;
+  z-index: 10;
+  right: 28px;
+  bottom: 24px;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+}
+
+#zoom button {
+  min-width: 32px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+}
+
+#zoom button[aria-disabled="true"] {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* The viewer needs an absolute container. */
@@ -443,6 +473,8 @@ nav button[data-comments]::after {
 
 #pdf-pages .pdfViewer {
   color-scheme: light;
+  /* So that the zoom buttons do not cover the end of the last page. */
+  padding-bottom: 56px;
 }
 
 #pdf-pages .page {
@@ -701,7 +733,8 @@ dialog p:empty {
   gap: 8px;
 }
 
-.choice button[aria-pressed="true"] {
+.choice button[aria-pressed="true"],
+#spelling[aria-pressed="true"] {
   background: var(--selected);
   border-color: var(--blue);
 }
@@ -747,6 +780,22 @@ ins {
   color: #0b5a43;
   background: #dcf2e8;
   text-decoration: none;
+}
+
+#outline {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+#outline p {
+  margin: 0;
+  padding: 0 8px 8px;
+  color: var(--muted);
+}
+
+#outline p:empty {
+  display: none;
 }
 
 .tools {
