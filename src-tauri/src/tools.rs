@@ -51,6 +51,21 @@ pub fn quiet(command: &mut Command) -> &mut Command {
     command
 }
 
+/// Opens a page in the user's browser. `page` must come from `services`: nothing else is checked here.
+pub fn browse(page: &str) -> Result<(), Error> {
+    let command = if cfg!(windows) {
+        &["rundll32", "url.dll,FileProtocolHandler"][..]
+    } else if cfg!(target_os = "macos") {
+        &["open"]
+    } else {
+        &["xdg-open"]
+    };
+    let mut child = quiet(Command::new(command[0]).args(&command[1..]).arg(page)).spawn()?;
+    // Some of these stay until the browser closes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// Runs one program at a time and can stop it, with the programs it started.
 #[derive(Default)]
 pub struct Runner(Mutex<Process>);

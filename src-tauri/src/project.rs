@@ -48,6 +48,25 @@ pub enum Error {
     OnlyServers,
     Unrelated,
     OldGit,
+    SignInAgain,
+    Denied,
+    Expired,
+    Insecure,
+    BadKey,
+    NameTaken,
+    NotEmpty,
+    AlreadyShared,
+    /// Shared with more than one place, and none of them is the usual one.
+    Unclear,
+    InsideAnother,
+    /// The file that GitHub would refuse, now and in every later version.
+    TooHeavy(String),
+    NoPerson,
+    NeedUsername,
+    NotOwner,
+    TooMany,
+    /// An answer nobody expected.
+    Service,
     Io,
 }
 

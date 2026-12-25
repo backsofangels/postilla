@@ -5,7 +5,8 @@ mod conflicts;
 mod download;
 mod others;
 #[cfg(test)]
-mod server;
+pub mod server;
+mod share;
 mod sync;
 
 use std::cell::Cell;
@@ -14,18 +15,20 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::Accounts;
 use crate::comments;
 use crate::project::{Error, resolve};
 use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
 use download::PROTOCOLS;
-pub use download::{Downloads, Proposal, proposal};
+pub use download::{Downloads, Proposal, clean, proposal};
 pub use others::Others;
+pub use share::Sharing;
 pub use sync::Synced;
 
 const PAGE: usize = 100;
@@ -67,6 +70,7 @@ pub struct Versions {
     /// Tests use hooks to make Git fail or to act in the middle of an operation.
     #[cfg(test)]
     run_hooks: std::sync::atomic::AtomicBool,
+    accounts: Arc<Accounts>,
 }
 
 pub struct Repository<'a> {
@@ -87,6 +91,7 @@ pub struct Repository<'a> {
     search: Option<&'a Runner>,
     version: (u32, u32),
     entered: &'a Mutex<Entered>,
+    accounts: &'a Accounts,
     _turn: MutexGuard<'a, ()>,
 }
 
@@ -151,6 +156,10 @@ pub struct Comparison {
 }
 
 impl Versions {
+    pub fn new(accounts: Arc<Accounts>) -> Self {
+        Self { accounts, ..Self::default() }
+    }
+
     /// `folder` is the app's own, for what has to last after closing.
     pub fn remember_in(&self, folder: &Path) {
         let file = folder.join("authors");
@@ -205,7 +214,7 @@ impl Versions {
         let (folder, network, safe) = (plain(root), &self.network, Vec::new());
         let (prefix, network_remote) = (None, false);
         refuse_network_names(root)?;
-        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version: (0, 0), entered: &self.entered, _turn: turn };
+        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version: (0, 0), entered: &self.entered, accounts: &self.accounts, _turn: turn };
         repository.version = match self.version.get() {
             Some(version) => *version,
             None => {
@@ -1195,6 +1204,14 @@ impl Repository<'_> {
         if self.unsaved()?.0.is_empty() {
             return Err(Error::NoChanges);
         }
+        self.begin()?;
+        self.set_author(author)?;
+        self.check_ready()?;
+        self.record(message, &self.unsaved()?.0)
+    }
+
+    /// Gives the folder a history, still without versions, if it has none.
+    fn begin(&mut self) -> Result<(), Error> {
         if self.prefix.is_none() {
             self.run(&["init", "-q", "-b", "main"])?;
             self.prefix = Some(String::new());
@@ -1205,9 +1222,7 @@ impl Repository<'_> {
                 file.write_all(IGNORED.as_bytes())?;
             }
         }
-        self.set_author(author)?;
-        self.check_ready()?;
-        self.record(message, &self.unsaved()?.0)
+        Ok(())
     }
 
     fn exists(&self, path: &str) -> bool {
