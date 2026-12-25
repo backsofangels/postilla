@@ -135,7 +135,7 @@ export class Others {
     const { doc } = this.project.view().state;
     let found: Changes;
     try {
-      found = await invoke<Changes>("others_changes", { path: file?.path ?? "" });
+      found = await invoke<Changes>("others_changes", { path: file?.path });
     } catch {
       return;
     }
