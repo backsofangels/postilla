@@ -7,9 +7,74 @@
   --ground: #eef1f6;
   --blue: #2747d6;
   --selected: #dfe5f8;
+  --surface: #fff;
+  --raised: #fff;
+  --hover: #e4e8f1;
+  --primary: #2747d6;
+  --primary-hover: #1b329c;
+  --active-line: #f5f7fc;
+  --editor-selection: #d7d4f0;
+  --green: #0f6b54;
+  --green-fill: #0f6b54;
+  --green-soft: #e7f4ef;
+  --green-mark: #dcf2e8;
+  --green-line: #9fcabb;
+  --ins: #0b5a43;
+  --red: #8a1c1c;
+  --red-soft: #fbe4e4;
+  --red-line: #d99a9a;
+  --warn-soft: #fff6d6;
+  --warn-line: #c9a400;
+  --mark: #fff1b8;
+  --mark-current: #ffd24d;
+  --change: #9a3412;
+  --change-soft: #fdf0e8;
+  --change-line: #c2571f;
+  --shadow: rgb(27 32 48/14%);
+  --backdrop: rgb(27 32 48/30%);
   font: 13px "IBM Plex Sans", sans-serif;
   color: var(--ink);
   background: var(--ground);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e4e7ef;
+  --muted: #a3abbd;
+  --line: #2e3443;
+  --edge: #6b7591;
+  --ground: #12151c;
+  --blue: #94a7ff;
+  --selected: #2b3659;
+  --surface: #181c25;
+  --raised: #222734;
+  --hover: #272d3b;
+  --primary: #405cdc;
+  --primary-hover: #4763e0;
+  --active-line: #1f2431;
+  --editor-selection: #303a62;
+  --green: #64c8a7;
+  --green-fill: #0f6b54;
+  --green-soft: #14302a;
+  --green-mark: #14302a;
+  --green-line: #3f9a7f;
+  --ins: #64c8a7;
+  --red: #ffa3a3;
+  --red-soft: #3a1e23;
+  --red-line: #a8606b;
+  --warn-soft: #332b0d;
+  --warn-line: #a8890f;
+  --mark: #544500;
+  --mark-current: #6e5a00;
+  --change: #f2a578;
+  --change-soft: #3a2519;
+  --change-line: #c8784a;
+  --shadow: rgb(0 0 0/45%);
+  --backdrop: rgb(0 0 0/55%);
 }
 
 * {
@@ -21,8 +86,6 @@
 }
 
 body {
-  /* The styles of PDF.js allow dark colours on the root. */
-  color-scheme: light;
   margin: 0;
   height: 100vh;
   display: flex;
@@ -42,7 +105,7 @@ button {
   padding: 0 14px;
   border: 1px solid var(--edge);
   border-radius: 8px;
-  background: #fff;
+  background: var(--raised);
   cursor: pointer;
 }
 
@@ -52,13 +115,13 @@ button:hover {
 
 button.primary {
   color: #fff;
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--primary);
+  border-color: var(--primary);
   font-weight: 600;
 }
 
 button.primary:hover {
-  background: #1b329c;
+  background: var(--primary-hover);
 }
 
 .brand {
@@ -78,8 +141,8 @@ button.primary:hover {
   align-items: center;
   gap: 8px 12px;
   padding: 10px 16px;
-  background: #fbe4e4;
-  border-bottom: 1px solid #d99a9a;
+  background: var(--red-soft);
+  border-bottom: 1px solid var(--red-line);
 }
 
 #problem-text {
@@ -117,7 +180,7 @@ button.primary:hover {
   align-items: center;
   gap: 16px;
   padding: 0 16px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
@@ -181,7 +244,7 @@ nav summary {
 
 nav button:hover,
 nav summary:hover {
-  background: #e4e8f1;
+  background: var(--hover);
 }
 
 nav button[aria-current] {
@@ -195,7 +258,7 @@ nav :focus-visible {
 
 #project main {
   min-width: 0;
-  background: #fff;
+  background: var(--surface);
 }
 
 #hint {
@@ -222,8 +285,8 @@ nav :focus-visible {
 }
 
 .cm-commented {
-  background: #dcf2e8;
-  border-bottom: 1px solid #0f6b54;
+  background: var(--green-mark);
+  border-bottom: 1px solid var(--green);
 }
 
 /* The text and its comments share the space: the PDF gives some. */
@@ -253,8 +316,8 @@ nav :focus-visible {
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  background: #e7f4ef;
-  border: 1px solid #0f6b54;
+  background: var(--green-soft);
+  border: 1px solid var(--green);
   border-radius: 4px 14px 4px 4px;
   overflow-wrap: anywhere;
 }
@@ -264,7 +327,7 @@ nav :focus-visible {
 }
 
 .note strong {
-  color: #0f6b54;
+  color: var(--green);
 }
 
 .note time,
@@ -310,7 +373,7 @@ nav button[data-comments]::after {
   font-size: 11px;
   line-height: 18px;
   text-align: center;
-  background: #0f6b54;
+  background: var(--green-fill);
   border-radius: 9px;
 }
 
@@ -322,13 +385,13 @@ nav button[data-comments]::after {
 
 #editor .cm-gutters {
   color: var(--muted);
-  background: #fff;
+  background: var(--surface);
   border: 0;
   padding-left: 8px;
 }
 
 #editor .cm-activeLine {
-  background: #f5f7fc;
+  background: var(--active-line);
 }
 
 #project section {
@@ -383,9 +446,10 @@ nav button[data-comments]::after {
   position: absolute;
   z-index: 1;
   pointer-events: none;
-  background: var(--selected);
+  /* On the page, which stays light. */
+  background: #dfe5f8;
   mix-blend-mode: multiply;
-  outline: 2px solid var(--blue);
+  outline: 2px solid #2747d6;
 }
 
 #pdf-problems {
@@ -405,8 +469,8 @@ nav button[data-comments]::after {
   padding: 12px;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  background: #fbe4e4;
-  border: 1px solid #d99a9a;
+  background: var(--red-soft);
+  border: 1px solid var(--red-line);
   border-radius: 8px;
 }
 
@@ -415,8 +479,8 @@ nav button[data-comments]::after {
 }
 
 #pdf-problems li.notice {
-  background: #fff6d6;
-  border-color: #c9a400;
+  background: var(--warn-soft);
+  border-color: var(--warn-line);
 }
 
 #pdf-problems button {
@@ -448,10 +512,10 @@ nav button[data-comments]::after {
   display: flex;
   gap: 2px;
   padding: 4px;
-  background: #fff;
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+  box-shadow: 0 6px 20px var(--shadow);
 }
 
 #zoom button {
@@ -484,7 +548,12 @@ nav button[data-comments]::after {
 
 #pdf-pages .page {
   margin: 16px auto;
-  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+  box-shadow: 0 6px 20px var(--shadow);
+}
+
+dialog,
+.panel {
+  background: var(--surface);
 }
 
 dialog {
@@ -494,7 +563,7 @@ dialog {
 }
 
 dialog::backdrop {
-  background: rgb(27 32 48 / 30%);
+  background: var(--backdrop);
 }
 
 dialog h1,
@@ -527,8 +596,8 @@ dialog[aria-busy="true"] {
 
 dialog .problem {
   padding: 12px;
-  background: #fbe4e4;
-  border: 1px solid #d99a9a;
+  background: var(--red-soft);
+  border: 1px solid var(--red-line);
   border-radius: 8px;
 }
 
@@ -567,7 +636,7 @@ dialog p:empty {
   gap: 16px;
 }
 
-.panel input:not([type="checkbox"]),
+.panel input:not([type="checkbox"], [type="radio"]),
 .panel select {
   width: 100%;
   height: 36px;
@@ -626,7 +695,7 @@ dialog p:empty {
 }
 
 #shared [aria-invalid="true"] {
-  border-color: #8a1c1c;
+  border-color: var(--red);
 }
 
 #history,
@@ -653,7 +722,7 @@ dialog p:empty {
   align-items: center;
   gap: 16px;
   padding: 0 16px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
@@ -679,7 +748,7 @@ dialog p:empty {
   flex-direction: column;
   gap: 4px;
   padding: 12px;
-  background: #fff;
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -720,8 +789,8 @@ dialog p:empty {
 
 #history-status:not(.problem) {
   padding: 12px;
-  background: #e7f4ef;
-  border: 1px solid #9fcabb;
+  background: var(--green-soft);
+  border: 1px solid var(--green-line);
   border-radius: 8px;
 }
 
@@ -746,7 +815,7 @@ dialog p:empty {
 
 #comparison details {
   margin-bottom: 12px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -777,13 +846,13 @@ dialog p:empty {
 }
 
 del {
-  color: #8a1c1c;
-  background: #fbe4e4;
+  color: var(--red);
+  background: var(--red-soft);
 }
 
 ins {
-  color: #0b5a43;
-  background: #dcf2e8;
+  color: var(--ins);
+  background: var(--green-mark);
   text-decoration: none;
 }
 
@@ -860,13 +929,14 @@ nav button.more {
 }
 
 /* Next to the text, not over it. */
-#search-panel {
+#search-panel,
+#palette {
   position: fixed;
   z-index: 1;
   inset: 56px 0 0 auto;
   width: calc((100% - 208px) / 2);
   height: auto;
-  background: #fff;
+  background: var(--surface);
   border-left: 1px solid var(--line);
   overflow: auto;
 }
@@ -897,13 +967,19 @@ nav button.more {
 }
 
 mark,
-.cm-searchMatch {
-  color: inherit;
-  background: #fff1b8;
+.cm-editor .cm-searchMatch {
+  background: var(--mark);
+}
+
+/* Muted and syntax colours are too faint on a match, the spans inside included. */
+mark,
+.cm-editor .cm-searchMatch,
+.cm-editor .cm-searchMatch span {
+  color: var(--ink);
 }
 
 .cm-editor .cm-searchMatch-selected {
-  background: #ffd24d;
+  background: var(--mark-current);
 }
 
 .cm-editor .cm-panels {
@@ -953,11 +1029,11 @@ mark,
 }
 
 .cm-editor .cm-tooltip {
-  background: #fff;
+  background: var(--raised);
   border: 1px solid var(--edge);
   border-radius: 8px;
   overflow: hidden;
-  box-shadow: 0 6px 20px rgb(27 32 48 / 14%);
+  box-shadow: 0 6px 20px var(--shadow);
 }
 
 .cm-editor .cm-tooltip-autocomplete > ul {
@@ -1017,7 +1093,7 @@ mark,
 #conflicts fieldset {
   margin: 0 0 16px;
   padding: 16px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -1070,4 +1146,104 @@ mark,
   font: 13px/1.75 "IBM Plex Mono", monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* No specificity: any rule with a border of its own wins. */
+:where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  color: var(--ink);
+  background: var(--raised);
+  border: 1px solid var(--edge);
+}
+
+#theme,
+#theme-start {
+  height: 32px;
+  padding: 0 8px;
+  font: inherit;
+  border-radius: 8px;
+}
+
+#theme {
+  width: 100%;
+}
+
+label[for="theme"] {
+  display: block;
+  margin: 16px 0 4px;
+  color: var(--muted);
+}
+
+label[for="theme-start"] {
+  margin-right: 8px;
+  color: var(--muted);
+}
+
+#theme-start {
+  margin-top: 32px;
+}
+
+#new-project fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#new-project fieldset legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+#new-project fieldset label {
+  margin: 0;
+}
+
+#palette-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+#palette-grid button {
+  height: 32px;
+  padding: 0;
+}
+
+#editor .cm-cursor {
+  border-left-color: var(--ink);
+}
+
+#editor .cm-selectionBackground {
+  background: var(--editor-selection);
+}
+
+#editor .cm-activeLineGutter {
+  background: var(--active-line);
+}
+
+#editor .cm-others {
+  width: 12px;
+}
+
+#editor .cm-others .cm-gutterElement {
+  border-left: 3px solid var(--change-line);
+}
+
+#others-files:not(:empty) {
+  margin-top: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* ::after is the count of the comments. */
+nav button[data-others]::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  background: var(--change-line);
+  border-radius: 50%;
 }
