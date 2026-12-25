@@ -1,0 +1,210 @@
+/** Which parts of a LaTeX source are not prose. */
+
+export interface Range {
+  from: number;
+  to: number;
+  /** What is inside is not LaTeX to follow: a comment, code, math, a definition, the preamble. */
+  raw: boolean;
+}
+
+/** Environments with no prose at all. */
+const RAW = /^(?:verbatim|Verbatim|lstlisting|minted|comment|filecontents|tikzpicture|thebibliography)\*?$/;
+/** Math cannot go past the paragraph, so one still being typed hides no more than that. */
+const MATH = /^(?:equation|align|alignat|flalign|gather|multline|eqnarray|math|displaymath)\*?$/;
+/** Braced arguments that follow `\begin{...}` and are not text. */
+const BEGIN_ARGUMENTS: Record<string, number> = {
+  tabular: 1, "tabular*": 2, tabularx: 2, longtable: 1, array: 1, minipage: 1, column: 1, multicols: 1, subfigure: 1,
+};
+const DEFINITION = /^(?:(?:re)?newcommand|providecommand|(?:re)?newenvironment|newtheorem|DeclareMathOperator|(?:New|Renew|Provide|Declare)DocumentCommand|def)$/;
+/** Braced arguments that are not text. */
+const ARGUMENTS: Record<string, number> = {
+  label: 1, input: 1, include: 1, includeonly: 1, subfile: 1, includegraphics: 1, bibliography: 1,
+  bibliographystyle: 1, addbibresource: 1, usepackage: 1, RequirePackage: 1, documentclass: 1,
+  graphicspath: 1, pagestyle: 1, thispagestyle: 1, pagenumbering: 1, vspace: 1, hspace: 1, color: 1,
+  textcolor: 1, texorpdfstring: 1, colorbox: 1, usetikzlibrary: 1, hypersetup: 1, lstset: 1, geometry: 1,
+  setlength: 2, setcounter: 2, addtocounter: 2,
+};
+
+function sticky(pattern: RegExp, text: string, at: number) {
+  pattern.lastIndex = at;
+  return pattern.exec(text);
+}
+
+function search(pattern: RegExp, text: string, from: number) {
+  return sticky(pattern, text, from)?.index ?? text.length;
+}
+
+const lineEnd = (text: string, from: number) => search(/[\r\n]/g, text, from);
+const paragraphEnd = (text: string, from: number) => search(/\n[ \t\r]*\n/g, text, from);
+
+/** Past the spaces, one line ending at most, and the comment before it. */
+export function after(text: string, at: number): number {
+  return at + sticky(/[ \t]*(?:(?:%[^\r\n]*)?\r?\n[ \t]*)?/y, text, at)![0].length;
+}
+
+/** Where `close` ends, or -1. */
+function find(text: string, from: number, close: string, limit: number): number {
+  let depth = 0;
+  for (let i = from; i < limit; i++) {
+    if (!depth && text.startsWith(close, i)) return i + close.length;
+    if (text[i] === "\\") i++;
+    else if (text[i] === "%") i = lineEnd(text, i) - 1;
+    else if (close === "}" || close === "]") {
+      if (text[i] === "{") depth++;
+      else if (text[i] === "}") depth--;
+    }
+  }
+  return -1;
+}
+
+/** Where the `{}` or `[]` group that opens at `at` ends, or -1. */
+export function group(text: string, at: number, limit = paragraphEnd(text, at)): number {
+  return find(text, at + 1, text[at] === "{" ? "}" : "]", limit);
+}
+
+/** `[...]` groups on the same line. */
+function options(text: string, at: number): number {
+  for (;;) {
+    const open = at + sticky(/[ \t]*/y, text, at)![0].length;
+    const end = text[open] === "[" ? group(text, open) : -1;
+    if (end < 0) return at;
+    at = end;
+  }
+}
+
+/** `|code|`, with any character as the delimiter. */
+function delimited(text: string, at: number): number {
+  const end = text.indexOf(text[at], at + 1);
+  return end < 0 || end >= lineEnd(text, at) ? at : end + 1;
+}
+
+/** Sorted ranges that do not overlap. */
+export function skipped(text: string): Range[] {
+  const found: Range[] = [];
+  let hasClass = false;
+  let began = false;
+  const add = (from: number, to: number, raw: boolean) => {
+    found.push({ from, to, raw });
+    return to;
+  };
+
+  /** The end of what the command at `from` takes away, which is where to go on. */
+  function command(from: number): number {
+    const match = sticky(/\\([a-zA-Z@]+)\*?/y, text, from);
+    if (!match) {
+      const next = text[from + 1] ?? "";
+      if (next === "[" || next === "(") {
+        const end = find(text, from + 2, next === "[" ? "\\]" : "\\)", paragraphEnd(text, from));
+        if (end >= 0) return add(from, end, true);
+      }
+      // An accent stays in its word.
+      if (/^[`'^"~=.-]$/.test(next)) return from + 2;
+      return add(from, next === "\\" ? options(text, from + 2) : Math.min(from + 2, text.length), false);
+    }
+    const [whole, name] = match;
+    let at = from + whole.length;
+    if (/^[cvuHkr]$/.test(name) && text[at] === "{") return at;
+
+    if (name === "begin" || name === "end") {
+      const argument = sticky(/[ \t]*\{([^{}\r\n]*)\}/y, text, at);
+      if (!argument) return add(from, at, false);
+      const environment = argument[1];
+      at += argument[0].length;
+      if (name === "begin" && (RAW.test(environment) || MATH.test(environment))) {
+        const close = `\\end{${environment}}`;
+        const end = text.indexOf(close, at);
+        const limit = MATH.test(environment) ? paragraphEnd(text, at) : text.length;
+        return add(from, end < 0 || end >= limit ? limit : end + close.length, true);
+      }
+      if (environment === "document" && hasClass) {
+        if (name === "end") return add(from, text.length, true);
+        if (!began) {
+          began = true;
+          found.length = 0;
+          return add(0, at, true);
+        }
+      }
+      if (name === "begin") {
+        at = options(text, at);
+        for (let n = BEGIN_ARGUMENTS[environment] ?? 0; n > 0; n--) {
+          const open = after(text, at);
+          const end = text[open] === "{" ? group(text, open) : -1;
+          if (end < 0) break;
+          at = options(text, end);
+        }
+      }
+      return add(from, at, false);
+    }
+
+    if (name === "verb") return add(from, delimited(text, at), true);
+    if (name === "lstinline" || name === "mintinline") {
+      at = options(text, at);
+      if (name === "mintinline" && text[at] === "{") at = Math.max(at, group(text, at));
+      return add(from, text[at] === "{" ? Math.max(at, group(text, at)) : delimited(text, at), true);
+    }
+    if (name === "tikz") {
+      at = after(text, options(text, at));
+      const end = text[at] === "{" ? group(text, at) : text.indexOf(";", at) + 1;
+      return add(from, end > at ? end : at, true);
+    }
+    if (name === "url" || name === "path" || name === "href") {
+      // A % is part of an address, not a comment.
+      at = options(text, at);
+      if (text[at] !== "{") return add(from, delimited(text, at), false);
+      const end = text.indexOf("}", at);
+      return add(from, end < 0 || end >= lineEnd(text, at) ? at : end + 1, false);
+    }
+    if (DEFINITION.test(name)) {
+      if (name === "def") at = Math.max(at, search(/[{\r\n]/g, text, at));
+      else {
+        const bare = sticky(/[ \t]*\\[a-zA-Z@]+/y, text, at);
+        if (bare) at += bare[0].length;
+      }
+      for (;;) {
+        const open = after(text, at);
+        const end = text[open] === "{" || text[open] === "[" ? group(text, open, text.length) : -1;
+        if (end < 0) return add(from, at, true);
+        at = end;
+      }
+    }
+
+    if (name === "documentclass") hasClass = true;
+    at = options(text, at);
+    let count = /cite/i.test(name) ? (/cites$/i.test(name) ? Infinity : 1) : /ref$/.test(name) && name !== "hyperref" ? 1 : /refrange$/.test(name) ? 2 : (ARGUMENTS[name] ?? 0);
+    for (; count > 0; count--) {
+      let open = after(text, at);
+      while (text[open] === "[" && group(text, open) >= 0) open = after(text, group(text, open));
+      const end = text[open] === "{" ? group(text, open) : -1;
+      if (end < 0) break;
+      at = end;
+    }
+    return add(from, at, false);
+  }
+
+  const next = /[%$\\]/g;
+  for (let i = 0; i < text.length; ) {
+    i = search(next, text, i);
+    if (i >= text.length) break;
+    if (text[i] === "%") i = add(i, lineEnd(text, i), true);
+    else if (text[i] === "$") {
+      const sign = text[i + 1] === "$" ? "$$" : "$";
+      const end = find(text, i + sign.length, sign, paragraphEnd(text, i));
+      i = end < 0 ? i + sign.length : add(i, end, true);
+    } else i = command(i);
+  }
+  return hasClass && !began ? [{ from: 0, to: text.length, raw: true }] : found;
+}
+
+export function countWords(text: string, ranges = skipped(text)): number {
+  let prose = "";
+  let last = 0;
+  for (const { from, to } of ranges) {
+    prose += `${text.slice(last, from)} `;
+    last = to;
+  }
+  prose += text.slice(last);
+  return prose
+    .replace(/\\[`'^"~=.-]|\\[cvuHkr](?=\{)|[{}]/g, "")
+    .split(/[\s~&]+|-{2,}|[–—]/)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+}
