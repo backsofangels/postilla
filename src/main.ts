@@ -160,6 +160,8 @@ function closeFile() {
 
 async function openFile(path: string, line?: number, from?: number, to?: number) {
   const request = ++lastRequest;
+  // A jump from the PDF that is still on its way must not beat this click.
+  preview.forget();
   if (line && path === current?.path) return goToLine(line, from, to);
   try {
     const text = await readFile(path);

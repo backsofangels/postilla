@@ -29,6 +29,8 @@
   "pdf.compile": "Update the PDF",
   "pdf.show": "Show in PDF",
   "pdf.notFound": "This part of the text does not appear in the PDF.",
+  "pdf.noSource": "This part of the PDF does not match a line in your files.",
+  "pdf.pages": "PDF pages. Press Enter to go to the text of what is in the middle of the view.",
   "pdf.stop": "Stop",
   "pdf.empty": "The PDF of your article will appear here.",
   "pdf.running": "Preparing the PDF",
