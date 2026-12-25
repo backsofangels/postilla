@@ -19,8 +19,9 @@ import { Others } from "./others";
 import { type Heading, type Outline, outline } from "./outline";
 import { Palette } from "./palette";
 import { Preview } from "./preview";
-import { gitReady, needsPrograms, startPrograms } from "./programs";
+import { needsPrograms, startPrograms } from "./programs";
 import { ProjectSearch } from "./search";
+import { Settings } from "./settings";
 import { Setup } from "./setup";
 import { Share } from "./share";
 import { Shared } from "./shared";
@@ -371,8 +372,8 @@ async function refreshSharing() {
   const request = ++sharingRequest;
   const error = await invoke("sharing", { quiet: true }).then(() => null, (error: unknown) => error);
   if (request !== sharingRequest) return;
-  // Without Git nothing is known to be shared, and Rust may answer without having started it.
-  const alone = !gitReady() || error === "no_shared" || needsPrograms(error);
+  // Without Git nothing is known to be shared.
+  const alone = error === "no_shared" || needsPrograms(error);
   $("open-share").hidden = !alone;
   $("open-sync").hidden = alone;
 }
@@ -682,6 +683,8 @@ const setup: Setup = new Setup({
   compile,
 });
 
+const settings = new Settings(() => compile());
+
 const sync = new Sync({
   flush: saveNow,
   changing,
@@ -776,6 +779,10 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     if (!$("project").hidden && !$("outline").hidden && !document.querySelector("dialog:modal")) focusOutline();
+  } else if (event.key === ",") {
+    event.preventDefault();
+    event.stopPropagation();
+    settings.open();
   } else if (event.key.toLowerCase() === "s") {
     event.preventDefault();
     current?.flush();

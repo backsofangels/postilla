@@ -17,10 +17,7 @@ let last: Programs | undefined;
 let checking = false;
 let checked = () => {};
 
-export const needsPrograms = (error: unknown) => error === "no_git" || error === "old_git" || error === "no_engine";
-
-/** True until a check says otherwise. */
-export const gitReady = () => !last || last.git.state === "ready";
+export const needsPrograms = (error: unknown) => error === "no_git" || error === "old_git" || error === "broken_git" || error === "no_engine";
 
 const allReady = ({ git, miktex }: Programs) => git.state === "ready" && miktex.state === "ready";
 
@@ -64,13 +61,14 @@ function show() {
   }
   $("programs-title").textContent = t(allReady(last) ? "programs.title" : "programs.titleMissing");
   const line = missingLine(last);
+  $("settings-programs").textContent = line || t("programs.ready");
   $("start-missing").hidden = !line;
   $("start-missing-text").textContent = line;
   $("start-missing-how").textContent = t(git.state !== "ready" && miktex.state !== "ready" ? "programs.howBoth" : "programs.how");
 }
 
 /** `again`: the user asked, so the answer says whether anything changed. */
-async function check(again = false) {
+export async function checkPrograms(again = false) {
   if (checking) return;
   checking = true;
   $("programs-check").ariaDisabled = "true";
@@ -86,6 +84,7 @@ async function check(again = false) {
   } catch {
     // Silent unless the user is looking: nothing else depends on this check.
     if ($<HTMLDialogElement>("programs").open) $("programs-status").textContent = t("programs.checkFailed");
+    if (!last) $("settings-programs").textContent = t("programs.checkFailed");
   } finally {
     checking = false;
     $("programs-check").ariaDisabled = "false";
@@ -96,8 +95,12 @@ function open() {
   const dialog = $<HTMLDialogElement>("programs");
   if (dialog.open) return;
   $("programs-address").hidden = true;
+  const behind = document.querySelectorAll<HTMLElement>("dialog:modal");
+  // Otherwise one Esc can close both panels.
+  for (const other of behind) other.setAttribute("closedby", "none");
+  dialog.addEventListener("close", () => behind.forEach((other) => other.removeAttribute("closedby")), { once: true });
   dialog.showModal();
-  check();
+  checkPrograms();
 }
 
 /** For an action the user asked for, never for what runs by itself. True if `error` is about a program. */
@@ -111,7 +114,7 @@ export function offerPrograms(error: unknown) {
 export async function startPrograms(onChecked: () => void) {
   checked = onChecked;
   for (const button of document.querySelectorAll<HTMLElement>("[data-open-programs]")) button.onclick = open;
-  $("programs-check").onclick = () => check(true);
+  $("programs-check").onclick = () => checkPrograms(true);
   $("programs-guide").onclick = async () => {
     $("programs-address").hidden = true;
     try {
@@ -121,7 +124,7 @@ export async function startPrograms(onChecked: () => void) {
       $("programs-address").hidden = false;
     }
   };
-  await check();
+  await checkPrograms();
   // Not over a project or another question the user has got to in the meantime.
   if (!last || allReady(last) || localStorage.getItem(SEEN)) return;
   if ($("start").hidden || document.querySelector("dialog:modal")) return;

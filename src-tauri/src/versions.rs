@@ -226,7 +226,7 @@ impl Versions {
         match found {
             Git::Ready(git, version, _) => Ok(known.insert((git, version)).clone()),
             Git::Old(_) => Err(Error::OldGit),
-            Git::Broken => Err(Error::GitRefused),
+            Git::Broken => Err(Error::BrokenGit),
             Git::Missing => Err(Error::NoGit),
         }
     }
