@@ -12,6 +12,8 @@ interface Outcome {
   log: string;
   /** Nothing ran: the user has to trust the project first. */
   needs_permission: boolean;
+  /** Nothing ran: the article asks for LuaLaTeX, which is off. */
+  lualatex_off: boolean;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -211,6 +213,27 @@ export class Preview {
     $("pdf-problems").hidden = false;
   }
 
+  /** The PDF in view stays as it is. */
+  #refuse(main: string) {
+    const below = main === this.#main ? { none: "", partial: t("pdf.partial"), good: t("pdf.keptLast") }[this.#shown] : "";
+    this.#say(`${t("pdf.lualatexOff", { file: main })} ${below}`.trim());
+    const item = document.createElement("li");
+    item.className = "notice";
+    item.append(this.#xelatexButton(main));
+    $("pdf-problems").replaceChildren(item);
+    $("pdf-problems").hidden = false;
+  }
+
+  #xelatexButton(main: string) {
+    return this.#button(t("tex.useXelatex"), async () => {
+      const failed = await this.useXelatex(main);
+      if (!failed) return;
+      // The run that was cut short to write the choice starts again.
+      this.#nextNote = failed;
+      this.compile(this.#path);
+    });
+  }
+
   /** Rust asks and remembers the answer, until a project is opened again. */
   async #askTrust() {
     if (this.#asking) return;
@@ -245,6 +268,7 @@ export class Preview {
   async #showOutcome(outcome: Outcome, project: number) {
     if (outcome.needs_permission) return this.#ask(outcome);
     this.#waiting = "";
+    if (outcome.lualatex_off) return this.#refuse(outcome.main);
     if (outcome.main !== this.#main) {
       this.#main = outcome.main;
       this.#show("none");
@@ -283,16 +307,7 @@ export class Preview {
     const folder = main.slice(0, main.lastIndexOf("/") + 1);
     for (const problem of problems) {
       const item = this.#problem(problem, folder);
-      if (problem.key === "tex.needsUnicode") {
-        const use = async () => {
-          const failed = await this.useXelatex(main);
-          if (!failed) return;
-          // The run that was cut short to write the choice starts again.
-          this.#nextNote = failed;
-          this.compile(this.#path);
-        };
-        item.append(this.#button(t("tex.useXelatex"), use));
-      }
+      if (problem.key === "tex.needsUnicode") item.append(this.#xelatexButton(main));
       items.push(item);
     }
     // Notices alone do not explain a failure.

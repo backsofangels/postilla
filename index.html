@@ -112,15 +112,21 @@
         <select id="setup-main" aria-describedby="setup-main-hint"></select>
         <p id="setup-main-hint"></p>
         <label for="setup-engine" data-t="setup.engine"></label>
-        <select id="setup-engine" aria-describedby="setup-engine-hint setup-opens">
+        <select id="setup-engine" aria-describedby="setup-engine-hint setup-lualatex-off setup-opens">
           <option value="pdflatex" data-t="engine.pdflatex"></option>
           <option value="xelatex" data-t="engine.xelatex"></option>
           <option value="lualatex" data-t="engine.lualatex"></option>
         </select>
         <p id="setup-engine-hint" data-t="setup.engineHint"></p>
+        <p id="setup-lualatex-off"></p>
         <p id="setup-opens"></p>
         <button class="primary" aria-describedby="setup-opens" data-t="setup.apply"></button>
       </form>
+      <details id="setup-advanced">
+        <summary data-t="setup.advanced"></summary>
+        <label class="check"><input id="setup-lualatex" type="checkbox" aria-describedby="setup-lualatex-hint" /><span data-t="setup.lualatex"></span></label>
+        <p id="setup-lualatex-hint" data-t="setup.lualatexHint"></p>
+      </details>
       <p id="setup-problem" class="problem" role="alert"></p>
     </dialog>
 

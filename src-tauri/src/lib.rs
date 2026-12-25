@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use comments::{Comments, Message};
-use compile::{Compiler, Outcome};
+use compile::{Allowed, Compiler, Outcome};
 use project::{Entry, Error};
 use search::{Found, LastReplacement, Replaced};
 use symbols::Symbols;
@@ -222,22 +222,57 @@ fn confirm(window: WebviewWindow, question: String, yes: String, no: String) -> 
 }
 
 /// The question, the button that accepts and the one that does not, from the files of the interface.
-fn trust_texts(language: &str) -> Result<[String; 3], Error> {
+fn dialog_texts(language: &str, keys: [&str; 3]) -> Result<[String; 3], Error> {
     let file = match language {
         "it" => include_str!("../../src/i18n/it.json"),
         _ => include_str!("../../src/i18n/en.json"),
     };
     let all: serde_json::Value = serde_json::from_str(file).map_err(|_| Error::Io)?;
     let text = |key: &str| all[key].as_str().map(str::to_owned).ok_or(Error::Io);
-    Ok([text("pdf.trustWarning")?, text("pdf.allowTrust")?, text("files.keep")?])
+    let [question, yes, no] = keys;
+    Ok([text(question)?, text(yes)?, text(no)?])
 }
+
+const TRUST: [&str; 3] = ["pdf.trustWarning", "pdf.allowTrust", "files.keep"];
+const LUALATEX: [&str; 3] = ["lualatex.warning", "lualatex.allow", "files.keep"];
 
 /// Asks here, with words the web side cannot change. True if the open project is now trusted.
 #[tauri::command(async)]
 fn trust_project(window: WebviewWindow, root: State<Root>, language: &str) -> Result<bool, Error> {
     let folder = root.get()?;
-    let [question, yes, no] = trust_texts(language)?;
+    let [question, yes, no] = dialog_texts(language, TRUST)?;
     Ok(confirm(window, question, yes, no) && root.trust(&folder))
+}
+
+fn config_folder(app: &AppHandle) -> Result<PathBuf, Error> {
+    app.path().app_config_dir().map_err(|_| Error::Io)
+}
+
+#[tauri::command(async)]
+fn lualatex_allowed(app: AppHandle) -> Result<bool, Error> {
+    Ok(compile::lualatex_allowed(&config_folder(&app)?))
+}
+
+/// Turning it on is asked here, with words the web side cannot change. Returns whether it is on now.
+#[tauri::command(async)]
+fn set_lualatex(
+    window: WebviewWindow,
+    compiler: State<Compiler>,
+    allow: bool,
+    language: &str,
+) -> Result<bool, Error> {
+    let config = config_folder(window.app_handle())?;
+    if allow {
+        let [question, yes, no] = dialog_texts(language, LUALATEX)?;
+        if confirm(window, question, yes, no) {
+            compile::allow_lualatex(&config, true)?;
+        }
+    } else {
+        compile::allow_lualatex(&config, false)?;
+        // A run that started while it was on has more passes to go.
+        compiler.stop();
+    }
+    Ok(compile::lualatex_allowed(&config))
 }
 
 #[tauri::command(async)]
@@ -255,7 +290,8 @@ fn compile(
 ) -> Result<Outcome, Error> {
     let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
     let (folder, trusted) = root.current()?;
-    compiler.compile(&folder, path, shown, trusted, &cache)
+    let allowed = Allowed { project: trusted, lualatex: compile::lualatex_allowed(&config_folder(&app)?) };
+    compiler.compile(&folder, path, shown, allowed, &cache)
 }
 
 #[tauri::command(async)]
@@ -386,6 +422,8 @@ pub fn run() {
             project_symbols,
             confirm,
             trust_project,
+            lualatex_allowed,
+            set_lualatex,
             main_file,
             compile,
             read_pdf,
@@ -432,11 +470,13 @@ mod tests {
 
     #[test]
     fn asks_in_both_languages() {
-        for language in ["it", "en"] {
-            let texts = trust_texts(language).unwrap();
-            assert!(texts.iter().all(|text| !text.is_empty()), "{language}");
+        for keys in [TRUST, LUALATEX] {
+            for language in ["it", "en"] {
+                let texts = dialog_texts(language, keys).unwrap();
+                assert!(texts.iter().all(|text| !text.is_empty()), "{language}");
+            }
+            assert_eq!(dialog_texts("xx", keys), dialog_texts("en", keys));
+            assert_ne!(dialog_texts("it", keys), dialog_texts("en", keys));
         }
-        assert_eq!(trust_texts("xx"), trust_texts("en"));
-        assert_ne!(trust_texts("it"), trust_texts("en"));
     }
 }
