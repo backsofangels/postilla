@@ -1,0 +1,147 @@
+/* Colours from src/styles.css; the margin note is the app's own comment card. */
+@font-face {
+  font-family: "STIX Two Text";
+  font-weight: 600;
+  font-display: swap;
+  src: url("stix-two-text-latin-600-normal.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light dark;
+  --ink: #1b2030;
+  --muted: #565e73;
+  --line: #d5dbe6;
+  --edge: #b9c1d1;
+  --ground: #eef1f6;
+  --surface: #fff;
+  --blue: #2747d6;
+  --primary: #2747d6;
+  --primary-hover: #1b329c;
+  --green: #0f6b54;
+  --green-soft: #e7f4ef;
+  --green-mark: #dcf2e8;
+  --mark: #fff1b8;
+  --shadow: rgb(27 32 48 / 14%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e4e7ef;
+    --muted: #a3abbd;
+    --line: #2e3443;
+    --edge: #6b7591;
+    --ground: #12151c;
+    --surface: #181c25;
+    --blue: #94a7ff;
+    --primary: #405cdc;
+    --primary-hover: #4763e0;
+    --green: #64c8a7;
+    --green-soft: #14302a;
+    --green-mark: #1d4a3d;
+    --mark: #544500;
+    --shadow: rgb(0 0 0 / 45%);
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 1.0625rem/1.65 system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+::selection { background: var(--mark); color: var(--ink); }
+
+a { color: var(--blue); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 2px; }
+
+/* 40rem of text, 3rem of gutter, 18rem of margin. */
+.foglio { max-width: calc(61rem + 3rem); margin: 0 auto; padding: 0 1.5rem; }
+
+h1, h2, .marchio {
+  font-family: "STIX Two Text", Georgia, serif;
+  font-weight: 600;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+h1 { font-size: clamp(2.1rem, 1.3rem + 3.6vw, 3.5rem); letter-spacing: -0.015em; margin: 0 0 1.25rem; }
+h2 { font-size: clamp(1.6rem, 1.3rem + 1.2vw, 2rem); margin: 0 0 1rem; }
+h3 { font-size: 1.0625rem; margin: 0; }
+p, ul, ol, dl { margin: 0 0 1rem; }
+
+header.foglio { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-top: 1rem; padding-bottom: 1rem; }
+header p { margin: 0; }
+header a { display: inline-block; padding: 0.5rem 0; }
+.marchio { font-size: 1.6rem; }
+.marchio span { color: var(--blue); }
+
+.riga { display: grid; grid-template-columns: minmax(0, 40rem) minmax(0, 18rem); gap: 0 3rem; align-items: start; }
+
+section, .apertura { padding-top: 4.5rem; }
+.apertura { padding-top: 3rem; }
+.sommario { font-size: 1.2rem; line-height: 1.55; }
+
+.azioni { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; margin-top: 1.75rem; }
+.bottone {
+  padding: 0.65rem 1.1rem;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.bottone:hover { background: var(--primary-hover); }
+
+/* The phrase a note refers to. */
+.segno {
+  background: var(--green-mark);
+  color: inherit;
+  border-bottom: 1px solid var(--green);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.nota {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--green);
+  border-radius: 4px 14px 4px 4px;
+  background: var(--green-soft);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.nota strong { display: block; color: var(--green); }
+.nota p { margin: 0; }
+
+figure { margin: 3rem 0 0; }
+figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px var(--shadow);
+}
+figcaption { margin-top: 0.75rem; color: var(--muted); font-size: 0.9375rem; max-width: 68ch; }
+
+dl div { padding: 1rem 0; border-top: 1px solid var(--line); }
+dt { font-weight: 600; }
+dd { margin: 0; }
+
+ol, ul { padding-left: 1.4rem; }
+li { margin-bottom: 0.75rem; }
+li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+footer { margin-top: 5rem; border-top: 1px solid var(--line); background: var(--ground); color: var(--muted); font-size: 0.9375rem; }
+footer .foglio { padding-top: 2rem; padding-bottom: 2.5rem; }
+
+@media (max-width: 55rem) {
+  .riga { grid-template-columns: minmax(0, 40rem); }
+  .nota { margin-bottom: 1rem; }
+  section { padding-top: 3.5rem; }
+  .apertura { padding-top: 2rem; }
+}

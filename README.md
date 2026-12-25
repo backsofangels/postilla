@@ -6,6 +6,8 @@
 
 Editor LaTeX per il computer, con commenti a margine e versioni, per scrivere un articolo a più mani attraverso un repository Git, anche se qualcuno Git non lo conosce.
 
+[Pagina del progetto](https://backsofangels.github.io/postilla/), anche [in inglese](https://backsofangels.github.io/postilla/en/).
+
 [![CI](https://github.com/backsofangels/postilla/actions/workflows/ci.yml/badge.svg)](https://github.com/backsofangels/postilla/actions/workflows/ci.yml)
 [![Licenza: Apache 2.0](https://img.shields.io/badge/licenza-Apache%202.0-blue)](LICENSE)
 ![Piattaforme: Windows, Linux, macOS](https://img.shields.io/badge/piattaforme-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
@@ -175,7 +177,6 @@ A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue 
 
 ## Prossimi passi
 
-- Modifiche degli altri mostrate a margine
 - Varianti di un articolo
 - Accesso dal browser, con la registrazione di Postilla presso GitHub e GitLab
 
