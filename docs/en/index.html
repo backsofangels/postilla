@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Postilla: write LaTeX together without knowing Git</title>
+    <meta name="description" content="Desktop LaTeX editor with margin comments and versions. Open source, still in development." />
+    <link rel="alternate" hreflang="it" href="../" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2v12M3 5l10 6M13 5L3 11' stroke='%232747d6' stroke-width='2.2'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../home.css" />
+  </head>
+  <body>
+    <header class="foglio">
+      <p class="marchio">Postilla<span aria-hidden="true">*</span></p>
+      <p><a href="../" hreflang="it" lang="it">Italiano</a></p>
+    </header>
+
+    <main class="foglio">
+      <div class="riga apertura">
+        <div>
+          <h1>Write a LaTeX paper together, even if you don't know Git.</h1>
+          <p class="sommario">Postilla is a desktop LaTeX editor with margin comments and named versions. The PDF is built on your computer and there is no Postilla server: the text travels through an ordinary Git repository, which anyone who likes can keep using from the terminal.</p>
+          <p class="azioni">
+            <a class="bottone" href="https://github.com/backsofangels/postilla">Source code on GitHub</a>
+            <a href="#status">Where it stands</a>
+          </p>
+        </div>
+        <div class="nota" role="note">
+          <strong>Still in development</strong>
+          <p>This is a prototype. There is no release to download: for now you can only <a href="https://github.com/backsofangels/postilla#compilare-dai-sorgenti">build it from source</a> (instructions in Italian).</p>
+        </div>
+      </div>
+
+      <figure>
+        <a href="../schermata.png"><img src="../schermata.png" width="2560" height="1600" alt="The Postilla window: project files on the left, LaTeX text with a margin comment and its reply in the middle, the PDF on the right" /></a>
+        <figcaption>A sample project, with the interface in Italian. The screenshot is from an earlier version: some buttons have changed. Open the image to see it full size.</figcaption>
+      </figure>
+
+      <section aria-labelledby="do">
+        <div class="riga">
+          <div>
+            <h2 id="do">What you can do</h2>
+            <dl>
+              <div>
+                <dt>Write</dt>
+                <dd>Automatic saving, search across the whole project, suggestions for commands, labels and citations, templates for articles, theses, reports and letters.</dd>
+              </div>
+              <div>
+                <dt>See the PDF next to the text</dt>
+                <dd>It is rebuilt after every save. LaTeX errors are explained in plain words, with file and line. Double-click the PDF to jump to the line it comes from.</dd>
+              </div>
+              <div>
+                <dt>Save versions</dt>
+                <dd>Name a version, compare it word by word and go back to it: the earlier history stays.</dd>
+              </div>
+              <div>
+                <dt>Comment in the margin</dt>
+                <dd>Comments and replies next to the sentence they are about, stored outside the LaTeX files.</dd>
+              </div>
+              <div>
+                <dt>See what others changed</dt>
+                <dd>Changed lines are marked in the margin, with author and date, until you mark them as seen.</dd>
+              </div>
+            </dl>
+            <p>The interface is in Italian and English.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="together">
+        <div class="riga">
+          <div>
+            <h2 id="together">How working together goes</h2>
+            <ol>
+              <li>One person presses "Share": Postilla creates a private project on GitHub or GitLab, where colleagues can be invited.</li>
+              <li>Colleagues press "Open a shared project" and paste the address they received.</li>
+              <li>Each one writes on their own computer. "Save version" sets the work aside under a name.</li>
+              <li>"Sync" sends your versions and brings in the others'. Changes from several people <span class="segno">are merged sentence by sentence</span>.</li>
+            </ol>
+            <p>If two people changed the same sentence, Postilla shows both texts and a preview of the result. Your files stay as they are until you confirm.</p>
+            <p>On another Git server, for example on a local network, you use an empty repository prepared by whoever runs it.</p>
+          </div>
+          <div class="nota" role="note">
+            <strong>Not yet tried for real</strong>
+            <p>Signing in, sharing, invitations, opening a shared project and syncing have not yet been tried with GitHub, GitLab or a server on a local network. Do not trust Postilla with the only copy of your work.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="need">
+        <div class="riga">
+          <div>
+            <h2 id="need">What you need</h2>
+            <ul>
+              <li><strong>Windows.</strong> Postilla has been tried only on Windows 11. It has never been tried on macOS or Linux.</li>
+              <li><strong>Git</strong> 2.41 or later, for versions and syncing. Installed separately.</li>
+              <li><strong>MiKTeX</strong>, for the PDF. Installed separately; TeX Live and Tectonic are not supported.</li>
+              <li><strong>To share:</strong> a GitHub or GitLab account, or access to a Git server. On GitHub and GitLab you sign in, for now, with a personal key (token), which Postilla helps you create.</li>
+            </ul>
+            <p><a href="../installa/en/">How to install Git and MiKTeX, step by step</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="status">
+        <div class="riga">
+          <div>
+            <h2 id="status">Where it stands</h2>
+            <p>Postilla is a prototype, at version 0.1.1.</p>
+            <ul>
+              <li>There are no ready-made packages to download. Packages you build from the code are not signed, so the system warns you at first launch.</li>
+              <li>GitHub and GitLab have not yet been tried for real, and signing in from the browser is not active.</li>
+              <li>The names of version and comment authors are not verified: anyone who writes to the repository can use any name.</li>
+            </ul>
+            <p><span class="segno">Open only projects and folders from people you trust.</span></p>
+          </div>
+          <div class="nota" role="note">
+            <strong>Why trust matters</strong>
+            <p>Before creating the PDF, Postilla asks for permission. If you say yes, the project can run code on your computer: the question does not check what it will do. A <code>.git</code> folder received from others can also make Windows contact a server.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="open">
+        <div class="riga">
+          <div>
+            <h2 id="open">Open source</h2>
+            <p>The code is public, under the <a href="https://github.com/backsofangels/postilla/blob/main/LICENSE">Apache 2.0</a> licence. Problems and proposals go to the <a href="https://github.com/backsofangels/postilla/issues">issues on GitHub</a>.</p>
+            <p><a href="https://github.com/backsofangels/postilla">github.com/backsofangels/postilla</a></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="foglio">Postilla, open source LaTeX editor. This page uses no scripts, cookies or tracking.</div>
+    </footer>
+  </body>
+</html>
