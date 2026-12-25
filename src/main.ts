@@ -13,13 +13,17 @@ import { createState } from "./editor";
 import { Files, nameOf, up } from "./files";
 import { openSearchPanel } from "./find";
 import { explain, type Key, language, t } from "./i18n";
+import { NewProject } from "./new-project";
+import { Others } from "./others";
 import { type Heading, type Outline, outline } from "./outline";
+import { Palette } from "./palette";
 import { Preview } from "./preview";
 import { ProjectSearch } from "./search";
 import { Setup } from "./setup";
 import { Shared } from "./shared";
 import { spelling, spellingOn, toggleSpelling } from "./spelling";
 import { Sync } from "./sync";
+import { startTheme, themed } from "./theme";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
 
@@ -91,6 +95,7 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
       }
     }
   });
+  if (path !== current?.path) palette.close();
   current = file;
   const mainFolder = () => up(preview.main || path);
   const latexOnly = suggestions(() => symbols, mainFolder);
@@ -100,6 +105,8 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   };
   const extra = [
     comments.extension(path),
+    others.extension(),
+    themed(),
     spellable(path) ? spelling() : [],
     EditorView.updateListener.of(({ selectionSet }) => selectionSet && markSection()),
   ];
@@ -114,6 +121,7 @@ function showFile(path: string, text: string, cursor = path === current?.path ? 
   updateOptions();
   scheduleOutline();
   preview.forget();
+  others.refresh();
 }
 
 const spellable = (path: string) => /\.(tex|ltx)$/i.test(path);
@@ -122,6 +130,7 @@ function updateOptions() {
   $("pdf-options").hidden = !current || !symbols.documents.length;
   $("spelling").hidden = !current || !spellable(current.path);
   $("spelling").ariaPressed = String(spellingOn());
+  $("open-palette").hidden = !current || !spellable(current.path);
 }
 
 /** After the typing or the operation in progress. */
@@ -260,7 +269,9 @@ function goToLine(number: number, from = 0, to = Infinity) {
 }
 
 function closeFile() {
+  palette.close();
   current = undefined;
+  $("others-here").textContent = "";
   $("editor").hidden = true;
   $("hint").hidden = false;
   $("status").textContent = "";
@@ -299,6 +310,7 @@ function markCurrent(list: HTMLElement) {
     const count = commentCounts.get(button.dataset.path!);
     if (count) button.dataset.comments = String(count);
     else delete button.dataset.comments;
+    button.toggleAttribute("data-others", others.files.has(button.dataset.path!));
   }
 }
 
@@ -392,6 +404,7 @@ function showProject(name: string) {
   hideProblem();
   search.close();
   comments.reset();
+  others.reset();
   symbols = NO_SYMBOLS;
   symbolsRequest++;
   // Nothing of the old project may arrive late.
@@ -429,6 +442,7 @@ async function openFolder() {
       }
       showProject(name);
       await refreshFiles();
+      others.refresh();
     } catch (error) {
       showProblem(error);
     }
@@ -536,7 +550,7 @@ async function renamed(from: string, to: string, isFolder: boolean) {
   };
   const query = written(from);
   const found = await invoke<{ total: number }>("search_project", { query, matchCase: true }).catch(() => undefined);
-  if (found?.total) search.open(query, written(to), t("files.oldName", { n: String(found.total) }));
+  if (found?.total) openSearch(query, written(to), t("files.oldName", { n: String(found.total) }));
 }
 
 const comments = new Comments({
@@ -557,8 +571,49 @@ const search = new ProjectSearch({
   openAt: openFile,
   changing,
   flush: saveNow,
-  focusText: () => current && view.focus(),
+  // A panel closes after the other one has taken the focus: it must not steal it.
+  focusText: () => current && !palette.isOpen && view.focus(),
 });
+const palette = new Palette({
+  view,
+  focusText: () => current && !$<HTMLDialogElement>("search-panel").open && view.focus(),
+});
+function openSearch(query?: string, replacement?: string, note?: string) {
+  palette.close();
+  search.open(query, replacement, note);
+}
+// Before the listener of the search itself.
+$("open-search").addEventListener("click", () => palette.close(), true);
+
+function openPalette() {
+  if ($("project").hidden || !current || !spellable(current.path) || document.querySelector("dialog:modal")) return;
+  search.close();
+  palette.open();
+}
+$("open-palette").onclick = openPalette;
+
+const others: Others = new Others({
+  view: () => view,
+  file: () => current,
+  blocked: () => document.body.inert,
+  listed: (files) => {
+    $("others-files").textContent = files.length ? t("others.files", { files: files.join(", ") }) : "";
+    $("others-seen").hidden = !files.length;
+    markCurrent($("files"));
+  },
+  here: (text) => {
+    // A live region: written again, it is read again.
+    if ($("others-here").textContent !== text) $("others-here").textContent = text;
+  },
+});
+$("others-seen").onclick = async () => {
+  try {
+    await invoke("others_seen");
+    await others.refresh();
+  } catch (error) {
+    showProblem(error);
+  }
+};
 const files = new Files({
   folder: () => up(current?.path ?? ""),
   folders: () => symbols.folders,
@@ -576,11 +631,12 @@ async function replaced() {
   // From the first screen, a download that fails leaves no project.
   if ($("project").hidden) return;
   await refreshFiles().catch(showProblem);
-  if (!file) return;
+  if (!file) return others.refresh();
   const text = await readFile(file.path).catch(() => undefined);
   if (text === undefined) closeFile();
   else if (text !== file.saved) showFile(file.path, text);
   if (current) compile();
+  others.refresh();
 }
 
 const setup: Setup = new Setup({
@@ -612,6 +668,15 @@ new Shared({
   leaveComments,
   changing,
   opened: showProject,
+  say: (text) => ($("status").textContent = text),
+});
+
+new NewProject({
+  flush: async () => !current || current.flush(),
+  leaveComments,
+  changing,
+  opened: showProject,
+  open: openFile,
   say: (text) => ($("status").textContent = text),
 });
 
@@ -664,8 +729,12 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     if ($("project").hidden || document.querySelector("dialog:modal")) return;
-    if (event.shiftKey) search.open(selectedText());
+    if (event.shiftKey) openSearch(selectedText());
     else if (current) openSearchPanel(view);
+  } else if (event.shiftKey && event.key.toLowerCase() === "m") {
+    event.preventDefault();
+    event.stopPropagation();
+    openPalette();
   } else if (event.shiftKey && event.key.toLowerCase() === "o") {
     event.preventDefault();
     event.stopPropagation();
@@ -689,3 +758,4 @@ window.addEventListener("beforeunload", (event) => {
 getCurrentWindow().onCloseRequested(async (event) => {
   if (!(await saveNow()) || !(await leaveComments())) event.preventDefault();
 });
+startTheme(view);
