@@ -14,6 +14,7 @@ test("every error has a sentence and a place for the focus", () => {
   expect(problemOf("no_counterpart", web)).toEqual(["shared.noMain", "shared-close"]);
   expect(problemOf("unsafe_settings", web)).toEqual(["shared.unsafe", "shared-choose"]);
   expect(problemOf("old_git", web)).toEqual(["shared.oldGit", "shared-close"]);
+  expect(problemOf("broken_git", web)).toEqual(["error.broken_git", "shared-close"]);
   for (const other of ["git_refused", "never seen", undefined, new Error("x")]) {
     expect(problemOf(other, web)).toEqual(["shared.failed", "shared-confirm"]);
   }

@@ -21,5 +21,5 @@ test("statuses, the start screen line and the errors that open the panel", () =>
   expect(missingLine(programs("ready", "ready"))).toBe("");
   expect(missingLine(programs("ready", "missing"))).toBe(t("programs.startMissing", { name: "MiKTeX" }));
   expect(missingLine(programs("broken", "ready"))).toBe(t("programs.startNotReady", { name: "Git" }));
-  expect(["no_git", "old_git", "no_engine", "io"].map(needsPrograms)).toEqual([true, true, true, false]);
+  expect(["no_git", "old_git", "broken_git", "no_engine", "io"].map(needsPrograms)).toEqual([true, true, true, true, false]);
 });

@@ -48,6 +48,8 @@ pub enum Error {
     OnlyServers,
     Unrelated,
     OldGit,
+    /// Git is there but does not answer.
+    BrokenGit,
     SignInAgain,
     Denied,
     Expired,

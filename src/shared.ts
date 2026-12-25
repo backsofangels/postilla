@@ -263,6 +263,8 @@ export function problemOf(error: unknown, address: string, access?: Access): [Ke
     // Of the downloaded project, or of a history around the chosen folder.
     case "unsafe_settings":
       return ["shared.unsafe", "shared-choose"];
+    case "broken_git":
+      return ["error.broken_git", "shared-close"];
     case "old_git":
       return ["shared.oldGit", "shared-close"];
     case "no_git":

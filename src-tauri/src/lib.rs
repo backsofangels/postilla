@@ -499,7 +499,7 @@ fn programs(folders: &[PathBuf], root: Option<&Path>) -> Result<Programs, Error>
 /// Does not wait for the turn of Git: the settings must not hang during a synchronisation.
 #[tauri::command]
 async fn check_programs(app: AppHandle) -> Result<Programs, Error> {
-    background(app, |root, _| programs(&tools::search_path(), root.get().ok().as_deref())).await
+    background(app, |root, _| programs(&tools::search_path(), root.get().ok().filter(|r| r.is_dir()).as_deref())).await
 }
 
 /// The web side cannot choose the page.

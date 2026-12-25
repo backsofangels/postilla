@@ -17,10 +17,7 @@ let last: Programs | undefined;
 let checking = false;
 let checked = () => {};
 
-export const needsPrograms = (error: unknown) => error === "no_git" || error === "old_git" || error === "no_engine";
-
-/** True until a check says otherwise. */
-export const gitReady = () => !last || last.git.state === "ready";
+export const needsPrograms = (error: unknown) => error === "no_git" || error === "old_git" || error === "broken_git" || error === "no_engine";
 
 const allReady = ({ git, miktex }: Programs) => git.state === "ready" && miktex.state === "ready";
 
