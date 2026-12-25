@@ -279,8 +279,8 @@ pub struct Source {
 pub struct Compiler {
     turn: Mutex<()>,
     process: Runner,
-    /// The last PDF written and the folder of its main file.
-    pdf: Mutex<Option<(PathBuf, PathBuf)>>,
+    /// The last PDF written, the folder of its main file and the name of that file.
+    pdf: Mutex<Option<(PathBuf, PathBuf, String)>>,
     /// What belongs to the PDF on screen: a later compilation changes the files, not this.
     shown: Mutex<Shown>,
 }
@@ -291,6 +291,10 @@ struct Shown {
     folder: PathBuf,
     /// The compressed SyncTeX data, empty if there is none.
     synctex: Vec<u8>,
+    /// The name of the main file.
+    main: String,
+    /// The PDF itself, empty if none was shown yet.
+    pdf: Vec<u8>,
 }
 
 impl Shown {
@@ -397,18 +401,28 @@ impl Compiler {
         }
         let (ok, missing_tool, log) = result?;
         let written = modified(&pdf).is_some_and(|now| Some(now) != before);
-        *self.pdf.lock().unwrap() = pdf.is_file().then(|| (pdf, job.folder.clone()));
+        *self.pdf.lock().unwrap() = pdf.is_file().then(|| (pdf, job.folder.clone(), job.name.clone()));
         let main = relative(root, &main)?;
         Ok(Outcome { main, ok, pdf: written, missing_tool, log, needs_permission: false, lualatex_off: false })
     }
 
     pub fn read_pdf(&self) -> Result<Vec<u8>, Error> {
-        let (pdf, folder) = self.pdf.lock().unwrap().clone().ok_or(Error::Missing)?;
+        let (pdf, folder, main) = self.pdf.lock().unwrap().clone().ok_or(Error::Missing)?;
         let bytes = fs::read(&pdf)?;
         // Without SyncTeX data the PDF is shown all the same.
         let synctex = fs::read(pdf.with_extension("synctex.gz")).unwrap_or_default();
-        *self.shown.lock().unwrap() = Shown { folder, synctex };
+        *self.shown.lock().unwrap() = Shown { folder, synctex, main, pdf: bytes.clone() };
         Ok(bytes)
+    }
+
+    /// The PDF that `read_pdf` gave last, with the name to save it as.
+    pub fn shown_pdf(&self) -> Result<(String, Vec<u8>), Error> {
+        let shown = self.shown.lock().unwrap();
+        if shown.pdf.is_empty() {
+            return Err(Error::Missing);
+        }
+        let name = Path::new(&shown.main).with_extension("pdf").to_string_lossy().into_owned();
+        Ok((name, shown.pdf.clone()))
     }
 
     /// Where line `line` of `path` is in the PDF that `read_pdf` gave last.
@@ -771,7 +785,7 @@ mod tests {
         for text in [DOCUMENT, lua.as_str()] {
             let (_temp, root) = project(&[("parti/main.tex", text), ("old.pdf", "uno")]);
             let compiler = Compiler::default();
-            *compiler.pdf.lock().unwrap() = Some((root.join("old.pdf"), plain(&root)));
+            *compiler.pdf.lock().unwrap() = Some((root.join("old.pdf"), plain(&root), "old.tex".into()));
             let folders = [installed.join("bin")];
             let refused = compiler.compile_with(&folders, &root, "parti/main.tex", "", allowed(false, true), &cache).unwrap();
             assert!(refused.needs_permission && !refused.ok && !refused.pdf, "{refused:?}");
@@ -897,7 +911,7 @@ mod tests {
     /// The page where the compiler's last PDF has that line.
     /// A click near the left of what it finds must lead back to `back`, or to a line next to it.
     fn page(compiler: &Compiler, job: &Job, path: &str, line: usize, back: (&str, usize)) -> Option<usize> {
-        *compiler.pdf.lock().unwrap() = Some((job.out.join(OUTPUT).with_added_extension("pdf"), job.folder.clone()));
+        *compiler.pdf.lock().unwrap() = Some((job.out.join(OUTPUT).with_added_extension("pdf"), job.folder.clone(), job.name.clone()));
         compiler.read_pdf().unwrap();
         compiler.find_in_pdf(job.root, path, line).unwrap().map(|place| {
             // One column, not the whole body of the page.
@@ -1006,7 +1020,7 @@ mod tests {
         let compiler = Compiler::default();
         assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1), Ok(None));
         assert_eq!(compiler.find_in_pdf(&root, "../fuori.tex", 1), Err(Error::Missing));
-        *compiler.pdf.lock().unwrap() = Some((root.join("out/a.pdf"), plain(&root)));
+        *compiler.pdf.lock().unwrap() = Some((root.join("out/a.pdf"), plain(&root), "main.tex".into()));
         // No SyncTeX file, then an empty one and a cut one: the PDF is shown all the same.
         for data in [None, Some(&b""[..]), Some(&b"\x1f\x8b\x08\x00"[..])] {
             if let Some(data) = data {
@@ -1025,13 +1039,27 @@ mod tests {
         assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1).unwrap().map(|p| p.page), Some(1));
     }
 
+    #[test]
+    fn saves_the_pdf_on_screen_not_the_one_on_disk() {
+        let (_temp, root) = project(&[("out/a.pdf", "uno")]);
+        let compiler = Compiler::default();
+        assert_eq!(compiler.shown_pdf(), Err(Error::Missing));
+        let build = |main: &str| Some((root.join("out/a.pdf"), plain(&root), main.to_owned()));
+        *compiler.pdf.lock().unwrap() = build("tesi.v2.tex");
+        compiler.read_pdf().unwrap();
+        // A later run, of another main file, that wrote over the PDF.
+        fs::write(root.join("out/a.pdf"), "due").unwrap();
+        *compiler.pdf.lock().unwrap() = build("altro.tex");
+        assert_eq!(compiler.shown_pdf(), Ok(("tesi.v2.pdf".to_owned(), b"uno".to_vec())));
+    }
+
     /// Puts on screen a PDF whose only line of text, at 50, 50 of page 1, is line 1 of `name`.
     fn show(compiler: &Compiler, folder: &Path, name: &str) {
         let sp = 6_578_176;
         let text = format!("Input:1:{name}\nContent:\n{{1\n(1,1:0,{sp}:{sp},{sp},0\nx1,1:0,0\n)\n}}1\n");
         let mut zip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
         io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
-        *compiler.shown.lock().unwrap() = Shown { folder: plain(folder), synctex: zip.finish().unwrap() };
+        *compiler.shown.lock().unwrap() = Shown { folder: plain(folder), synctex: zip.finish().unwrap(), ..Default::default() };
     }
 
     #[test]
