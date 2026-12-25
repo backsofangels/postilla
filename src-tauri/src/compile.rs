@@ -5,7 +5,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
@@ -235,6 +235,14 @@ pub struct Outcome {
     needs_permission: bool,
 }
 
+/// A line of a file of the project.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Source {
+    /// Relative to the project.
+    pub path: String,
+    pub line: usize,
+}
+
 /// Runs one compilation at a time and can stop it.
 #[derive(Default)]
 pub struct Compiler {
@@ -252,6 +260,33 @@ struct Shown {
     folder: PathBuf,
     /// The compressed SyncTeX data, empty if there is none.
     synctex: Vec<u8>,
+}
+
+impl Shown {
+    fn data(&self) -> impl BufRead {
+        BufReader::new(GzDecoder::new(self.synctex.as_slice()).take(MAX_SYNCTEX_BYTES))
+    }
+}
+
+/// Whether both paths start from the same drive or server.
+fn same_drive(a: &Path, b: &Path) -> bool {
+    let drive = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
+        _ => None,
+    };
+    drive(a) == drive(b)
+}
+
+/// The project file that SyncTeX data calls `name`, if there is one.
+fn synctex_file(root: &Path, folder: &Path, name: &str) -> Option<PathBuf> {
+    let full = folder.join(name);
+    // Before the disk is touched: Windows contacts the server of a network path just to look at it.
+    if name.is_empty() || !same_drive(&full, folder) {
+        return None;
+    }
+    let found = full.canonicalize().ok()?;
+    let file = resolve(root, &relative(root, &found).ok()?).ok()?;
+    file.is_file().then_some(file)
 }
 
 /// Where a document is and where its build files go: never inside the user's project.
@@ -346,9 +381,21 @@ impl Compiler {
     pub fn find_in_pdf(&self, root: &Path, path: &str, line: usize) -> Result<Option<Place>, Error> {
         let file = resolve(root, path)?;
         let shown = self.shown.lock().unwrap();
-        let data = BufReader::new(GzDecoder::new(shown.synctex.as_slice()).take(MAX_SYNCTEX_BYTES));
-        let is_file = |name: &str| shown.folder.join(name).canonicalize().is_ok_and(|found| found == file);
-        Ok(synctex::find(data, is_file, line))
+        let is_file = |name: &str| synctex_file(root, &shown.folder, name).as_ref() == Some(&file);
+        Ok(synctex::find(shown.data(), is_file, line))
+    }
+
+    /// The source of what is at that point of the PDF that `read_pdf` gave last. Nothing for what the
+    /// user did not write: files of packages or of LaTeX itself, and hidden ones.
+    pub fn find_in_source(&self, root: &Path, page: usize, x: f64, y: f64) -> Option<Source> {
+        let shown = self.shown.lock().unwrap();
+        let (name, line) = synctex::find_source(shown.data(), page, x, y)?;
+        let file = synctex_file(root, &shown.folder, &name)?;
+        let path = relative(root, &file).ok()?;
+        let extension = file.extension().unwrap_or_default();
+        let generated = PASS_FILES.iter().any(|e| extension.eq_ignore_ascii_case(e));
+        let hidden = path.split('/').any(|part| part.starts_with('.'));
+        (!generated && !hidden).then_some(Source { path, line })
     }
 
     pub fn stop(&self) {
@@ -775,25 +822,32 @@ mod tests {
     }
 
     /// The page where the compiler's last PDF has that line.
-    fn page(compiler: &Compiler, job: &Job, path: &str, line: usize) -> Option<usize> {
-        let pdf = job.out.join(OUTPUT).with_added_extension("pdf");
-        *compiler.pdf.lock().unwrap() = Some((pdf, job.folder.clone()));
+    /// A click near the left of what it finds must lead back to `back`, or to a line next to it.
+    fn page(compiler: &Compiler, job: &Job, path: &str, line: usize, back: (&str, usize)) -> Option<usize> {
+        *compiler.pdf.lock().unwrap() = Some((job.out.join(OUTPUT).with_added_extension("pdf"), job.folder.clone()));
         compiler.read_pdf().unwrap();
         compiler.find_in_pdf(job.root, path, line).unwrap().map(|place| {
             // One column, not the whole body of the page.
             assert!(place.width < 300.0, "{place:?}");
+            let (x, y) = (place.x + 1.0, place.y + place.height / 2.0);
+            let found = compiler.find_in_source(job.root, place.page, x, y);
+            let near = found.as_ref().is_some_and(|s| s.path == back.0 && s.line.abs_diff(back.1) <= 1);
+            assert!(near, "{path}:{line} at {place:?} gave {found:?}");
             place.page
         })
     }
 
     /// Two columns, a chapter on the same page and one on a new page, and a paragraph on two pages.
     fn check_places(compiler: &Compiler, job: &Job) {
-        let find = |path, line| page(compiler, job, path, line);
-        assert_eq!(find("main.tex", 1), Some(1));
+        let find = |path, line| page(compiler, job, path, line, (path, line));
+        // Line 1 is in the preamble: what it finds is the first text, on line 4.
+        assert_eq!(page(compiler, job, "main.tex", 1, ("main.tex", 4)), Some(1));
         assert_eq!(find("main.tex", 4), Some(1));
         assert_eq!(find("capitoli/intro.tex", 1), Some(1));
         assert_eq!(find("capitoli/intro.tex", 3), Some(1));
-        assert_eq!(find("capitoli/mio metodo è.tex", 1), Some(1));
+        // Its line in the PDF starts with the end of the chapter before, so a click there is on that.
+        let before = ("capitoli/intro.tex", 3);
+        assert_eq!(page(compiler, job, "capitoli/mio metodo è.tex", 1, before), Some(1));
         assert_eq!(find("capitoli/metodo.tex", 1), Some(2));
         assert_eq!(find("capitoli/metodo.tex", 2), Some(2));
         assert_eq!(find("capitoli/metodo.tex", 4), Some(4));
@@ -896,6 +950,63 @@ mod tests {
         // A later compilation removes the file: the copy of the PDF on screen remains.
         fs::remove_file(root.join("out/a.synctex.gz")).unwrap();
         assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1).unwrap().map(|p| p.page), Some(1));
+    }
+
+    /// Puts on screen a PDF whose only line of text, at 50, 50 of page 1, is line 1 of `name`.
+    fn show(compiler: &Compiler, folder: &Path, name: &str) {
+        let sp = 6_578_176;
+        let text = format!("Input:1:{name}\nContent:\n{{1\n(1,1:0,{sp}:{sp},{sp},0\nx1,1:0,0\n)\n}}1\n");
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
+        *compiler.shown.lock().unwrap() = Shown { folder: plain(folder), synctex: zip.finish().unwrap() };
+    }
+
+    #[test]
+    fn gives_only_sources_that_the_user_wrote() {
+        let (temp, root) = project(&[
+            ("capitoli/uno.tex", ""),
+            (".git/a.tex", ""),
+            (".nascosta/a.tex", ""),
+            ("main.TOC", ""),
+        ]);
+        fs::write(temp.path().join("fuori.tex"), "").unwrap();
+        let compiler = Compiler::default();
+        let find = |name: &str| {
+            show(&compiler, &root, name);
+            compiler.find_in_source(&root, 1, 50.0, 50.0)
+        };
+        let chapter = Some(Source { path: "capitoli/uno.tex".into(), line: 1 });
+        let absolute = plain(&root).join("capitoli/uno.tex");
+        for name in ["capitoli/uno.tex", "./capitoli/uno.tex", absolute.to_str().unwrap()] {
+            assert_eq!(find(name), chapter, "{name}");
+        }
+        let server = r"\\postilla.invalid\share\uno.tex";
+        for name in [
+            "../fuori.tex",
+            r"Q:\uno.tex",
+            server,
+            "//postilla.invalid/share/uno.tex",
+            ".git/a.tex",
+            ".nascosta/a.tex",
+            "main.TOC",
+            "manca.tex",
+            "capitoli",
+            "",
+        ] {
+            assert_eq!(find(name), None, "{name}");
+        }
+        // Nothing alone would not say that the server was never asked.
+        if cfg!(windows) {
+            let folder = plain(&root);
+            for path in [server, "//postilla.invalid/share/uno.tex"] {
+                assert!(!same_drive(&folder.join(path), &folder), "{path}");
+            }
+            assert!(same_drive(&absolute, &folder));
+        }
+        // The PDF on screen is still the one of the project that was open before.
+        show(&compiler, &root, "capitoli/uno.tex");
+        let (_other, other) = project(&[("capitoli/uno.tex", "")]);
+        assert_eq!(compiler.find_in_source(&other, 1, 50.0, 50.0), None);
     }
 
     /// The autosave stops the compilation to replace the file it holds.

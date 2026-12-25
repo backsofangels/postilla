@@ -4,7 +4,7 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, type PDFDocumentLoadi
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import { language, t } from "./i18n";
-import { onPage, type Place, scrollBy } from "./reveal";
+import { onPage, onPdf, type Place, scrollBy } from "./reveal";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -20,6 +20,13 @@ const silent = {
   resume: () => {},
 };
 
+/** A point of the PDF, measured like a `Place`. */
+export interface Point {
+  page: number;
+  x: number;
+  y: number;
+}
+
 /** Shows a PDF as wide as `container`, and keeps the position when a new one arrives. */
 export class PdfView {
   #viewer: PDFViewer;
@@ -29,7 +36,29 @@ export class PdfView {
   /** The box around the place in view. */
   #mark: { place: Place; box: HTMLDivElement; fade: Animation } | undefined;
 
-  constructor(private container: HTMLDivElement) {
+  constructor(
+    private container: HTMLDivElement,
+    private picked: (point: Point) => void,
+  ) {
+    container.addEventListener("dblclick", ({ target, clientX, clientY }) => {
+      // A link has its own action.
+      if (target instanceof Element && !target.closest("a")) this.#pick(target, clientX, clientY);
+    });
+    // Acts on release: a key still held would repeat into the editor and replace the selected line.
+    let armed = false;
+    container.addEventListener("keydown", ({ key, target, repeat, ctrlKey, shiftKey, altKey, metaKey }) => {
+      if (key === "Enter" && !repeat) armed = target === container && !(ctrlKey || shiftKey || altKey || metaKey);
+    });
+    container.addEventListener("blur", () => (armed = false));
+    container.addEventListener("keyup", ({ key }) => {
+      if (key !== "Enter" || !armed) return;
+      armed = false;
+      const view = container.getBoundingClientRect();
+      // One third from the left: the middle of a two column page is the gap between them.
+      const x = view.left + container.clientWidth / 3;
+      const y = view.top + container.clientHeight / 2;
+      this.#pick(document.elementFromPoint(x, y), x, y);
+    });
     const eventBus = new EventBus();
     this.#links = new PDFLinkService({ eventBus });
     // An external link would replace the whole app with a web page.
@@ -60,6 +89,18 @@ export class PdfView {
       width = container.clientWidth;
       if (this.#task && width) this.#viewer.currentScaleValue = "page-width";
     }).observe(container);
+  }
+
+  #pick(target: Element | null, clientX: number, clientY: number) {
+    const div = target?.closest<HTMLElement>(".page");
+    if (!div) return;
+    const page = Number(div.dataset.pageNumber);
+    const view = this.#viewer.getPageView(page - 1);
+    if (!view) return;
+    const rect = div.getBoundingClientRect();
+    const left = (clientX - rect.left) / rect.width;
+    const top = (clientY - rect.top) / rect.height;
+    this.picked({ page, ...onPdf(left, top, view.viewport) });
   }
 
   async show(data: ArrayBuffer) {

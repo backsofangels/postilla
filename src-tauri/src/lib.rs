@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use comments::{Comments, Message};
-use compile::{Compiler, Outcome};
+use compile::{Compiler, Outcome, Source};
 use project::{Entry, Error};
 use search::{Found, LastReplacement, Replaced};
 use symbols::Symbols;
@@ -274,6 +274,17 @@ fn find_in_pdf(
 }
 
 #[tauri::command(async)]
+fn find_in_source(
+    root: State<Root>,
+    compiler: State<Compiler>,
+    page: usize,
+    x: f64,
+    y: f64,
+) -> Result<Option<Source>, Error> {
+    Ok(compiler.find_in_source(&root.get()?, page, x, y))
+}
+
+#[tauri::command(async)]
 fn stop_compile(compiler: State<Compiler>) {
     compiler.stop();
 }
@@ -390,6 +401,7 @@ pub fn run() {
             compile,
             read_pdf,
             find_in_pdf,
+            find_in_source,
             stop_compile,
             versions_status,
             save_version,

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { explain, language, t } from "./i18n";
-import { PdfView } from "./pdf";
+import { PdfView, type Point } from "./pdf";
 import { findProblems, type Problem } from "./problems";
 import type { Place } from "./reveal";
 
@@ -21,7 +21,7 @@ const LONG = 8000;
 
 /** The PDF next to the text: compiles, shows the result and explains the errors. */
 export class Preview {
-  #pdf = new PdfView($("pdf-pages") as HTMLDivElement);
+  #pdf = new PdfView($("pdf-pages") as HTMLDivElement, (point) => this.#find(point));
   /** The document in view, and whether its PDF came from a run without errors. */
   #main = "";
   #shown: "none" | "partial" | "good" = "none";
@@ -37,6 +37,8 @@ export class Preview {
   #project = 0;
   /** The last request to show a line: only its answer counts. */
   #request = 0;
+  /** While the pages and the data about them may belong to two different runs. */
+  #loading = false;
   #noteFrame = 0;
   /** Said by the next run, which otherwise empties the note. */
   #nextNote = "";
@@ -89,6 +91,22 @@ export class Preview {
       this.#note("");
       if (place && this.#pdf.reveal(place)) this.#note(t("pdf.page", { n: String(place.page) }), true);
       else this.#note(t("pdf.notFound"));
+    } catch (error) {
+      if (request === this.#request) this.#note(explain(error));
+    }
+  }
+
+  /** Opens the line that is printed at `point`. */
+  async #find({ page, x, y }: Point) {
+    if (this.#shown === "none" || this.#loading) return;
+    const request = ++this.#request;
+    this.#note("");
+    this.#pdf.unmark();
+    try {
+      const source = await invoke<{ path: string; line: number } | null>("find_in_source", { page, x, y });
+      if (request !== this.#request || !this.hasPdf) return;
+      if (source) this.openAt(source.path, source.line);
+      else this.#note(t("pdf.noSource"));
     } catch (error) {
       if (request === this.#request) this.#note(explain(error));
     }
@@ -254,9 +272,11 @@ export class Preview {
     let unreadable = false;
     if (outcome.ok || (outcome.pdf && this.#shown !== "good")) {
       try {
+        this.#loading = true;
         const data = await invoke<ArrayBuffer>("read_pdf");
         if (project !== this.#project) return;
         await this.#pdf.show(data);
+        this.#loading = false;
         // An answer still on its way was found in the old PDF.
         this.#request++;
         this.#show(outcome.ok ? "good" : "partial");

@@ -13,6 +13,14 @@ export interface Viewport {
   width: number;
   height: number;
   convertToViewportPoint(x: number, y: number): number[];
+  convertToPdfPoint(x: number, y: number): number[];
+}
+
+/** The inverse of `onPage` for one point, given as fractions of the page as shown. */
+export function onPdf(left: number, top: number, viewport: Viewport) {
+  const [x0, , , y1] = viewport.viewBox;
+  const [x, y] = viewport.convertToPdfPoint(left * viewport.width, top * viewport.height);
+  return { x: x - x0, y: y1 - y };
 }
 
 /** Where `place` is on the page as shown, in percentages of the page. */

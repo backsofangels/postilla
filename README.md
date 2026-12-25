@@ -49,7 +49,8 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Prima di creare il PDF, con qualsiasi motore, Postilla mostra una finestra di sistema che chiede il permesso. Senza il sì non avvia alcun programma di compilazione. Dopo il sì il progetto può eseguire codice sul computer (LuaLaTeX, `biber` con `biblatex`), anche con modifiche ricevute a progetto aperto.
 - I programmi esterni avviati da LaTeX sono limitati alla conversione delle figure EPS, e con XeLaTeX non ne parte nessuno. È una difesa in più e non basta da sola. Pacchetti che chiamano `bibtex`, `makeindex`, `gregorio` e simili non funzionano da TeX: bibliografia e indice li avvia Postilla.
 - Errori di LaTeX spiegati in parole semplici, con il file e la riga.
-- Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Funziona solo nella direzione dal testo al PDF, e dal preambolo il riquadro può evidenziare uno spazio vuoto.
+- Dal testo al PDF: il pulsante "Mostra nel PDF" (`Ctrl+Shift+Enter`, `Cmd+Shift+Invio` su macOS) porta alla pagina e al punto della riga in cui si trova il cursore. Dal preambolo il riquadro può evidenziare uno spazio vuoto.
+- Dal PDF al testo: un doppio clic su un punto del PDF porta alla riga da cui viene. Da tastiera, con il PDF selezionato, `Invio` fa lo stesso per ciò che si vede al centro.
 
 ### Versioni e collaborazione
 
@@ -121,7 +122,7 @@ src-tauri/src/
   search.rs             ricerca nel progetto
   symbols.rs            etichette e citazioni per i suggerimenti
   compile.rs            compilazione LaTeX
-  synctex.rs            dati SyncTeX: dalla riga del testo al punto del PDF
+  synctex.rs            dati SyncTeX: dalla riga del testo al punto del PDF e ritorno
   versions.rs           versioni e confronti
   versions/             apertura di un progetto condiviso, sincronizzazione e conflitti
   comments.rs           commenti
