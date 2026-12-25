@@ -74,7 +74,7 @@ Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer 
 
 Per i file grandi (git-lfs) in un progetto con un file `.lfsconfig` serve Git 2.40 o successivo.
 
-Postilla avvia solo i programmi di MiKTeX, anche se sul computer c'è un'altra distribuzione LaTeX. Questo non rende sicuro compilare un progetto di cui non ci si fida.
+Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
 ## Compilare dai sorgenti
 

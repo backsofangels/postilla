@@ -473,7 +473,14 @@ impl Compiler {
         // The empty last entry means "then the usual places".
         folders.push(if cfg!(windows) { ";" } else { ":" });
         let mut command = Command::new(program(&job.bin, tool));
-        command.arg(OUTPUT).current_dir(&job.out).env("BIBINPUTS", &folders).env("BSTINPUTS", &folders);
+        command.env("BIBINPUTS", &folders).env("BSTINPUTS", &folders);
+        if tool == "biber" {
+            // Biber is Perl, which looks for `kpsewhich` in the current directory first: never one where LaTeX writes.
+            command.current_dir(&job.bin).arg("--input-directory").arg(&job.out).arg("--output-directory").arg(&job.out);
+        } else {
+            command.current_dir(&job.out);
+        }
+        command.arg(OUTPUT);
         match self.run(&mut command, job) {
             Err(Error::Missing) => Ok(Some(tool)),
             result => result.map(|_| None),
