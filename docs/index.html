@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Postilla: scrivere in LaTeX a più mani senza conoscere Git</title>
+    <meta name="description" content="Editor LaTeX per il computer con commenti a margine e versioni. Open source, ancora in sviluppo." />
+    <link rel="alternate" hreflang="en" href="en/" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2v12M3 5l10 6M13 5L3 11' stroke='%232747d6' stroke-width='2.2'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="home.css" />
+  </head>
+  <body>
+    <header class="foglio">
+      <p class="marchio">Postilla<span aria-hidden="true">*</span></p>
+      <p><a href="en/" hreflang="en" lang="en">English</a></p>
+    </header>
+
+    <main class="foglio">
+      <div class="riga apertura">
+        <div>
+          <h1>Un articolo LaTeX a più mani, senza conoscere Git.</h1>
+          <p class="sommario">Postilla è un editor LaTeX per il computer, con commenti a margine e versioni con un nome. Il PDF si crea sul tuo computer e non serve un server di Postilla: i testi passano da un normale repository Git, che chi vuole può continuare a usare dal terminale.</p>
+          <p class="azioni">
+            <a class="bottone" href="https://github.com/backsofangels/postilla">Il codice su GitHub</a>
+            <a href="#stato">A che punto è</a>
+          </p>
+        </div>
+        <div class="nota" role="note">
+          <strong>Ancora in sviluppo</strong>
+          <p>È un prototipo. Non c'è una versione da scaricare: per ora si può solo <a href="https://github.com/backsofangels/postilla#compilare-dai-sorgenti">compilare dai sorgenti</a>.</p>
+        </div>
+      </div>
+
+      <figure>
+        <a href="schermata.png"><img src="schermata.png" width="2560" height="1600" alt="La finestra di Postilla: a sinistra i file del progetto, al centro il testo LaTeX con un commento a margine e la sua risposta, a destra il PDF" /></a>
+        <figcaption>Un progetto di esempio. La schermata è di una versione precedente: alcuni pulsanti sono cambiati. Apri l'immagine per vederla a grandezza intera.</figcaption>
+      </figure>
+
+      <section aria-labelledby="fare">
+        <div class="riga">
+          <div>
+            <h2 id="fare">Che cosa si può fare</h2>
+            <dl>
+              <div>
+                <dt>Scrivere</dt>
+                <dd>Salvataggio automatico, ricerca in tutto il progetto, suggerimenti per comandi, etichette e citazioni, modelli per articolo, tesi, relazione e lettera.</dd>
+              </div>
+              <div>
+                <dt>Vedere il PDF accanto al testo</dt>
+                <dd>Si ricrea dopo ogni salvataggio. Gli errori di LaTeX sono spiegati in parole semplici, con file e riga. Un doppio clic sul PDF porta alla riga da cui viene.</dd>
+              </div>
+              <div>
+                <dt>Salvare versioni</dt>
+                <dd>Dai un nome a una versione, la confronti parola per parola e puoi tornarci: la storia precedente resta.</dd>
+              </div>
+              <div>
+                <dt>Commentare a margine</dt>
+                <dd>Commenti e risposte accanto alla frase di cui parlano, conservati fuori dai file LaTeX.</dd>
+              </div>
+              <div>
+                <dt>Vedere che cosa hanno cambiato gli altri</dt>
+                <dd>Le righe cambiate sono segnate a margine, con autore e data, finché non le segni come viste.</dd>
+              </div>
+            </dl>
+            <p>L'interfaccia è in italiano e in inglese.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="insieme">
+        <div class="riga">
+          <div>
+            <h2 id="insieme">Come si lavora insieme</h2>
+            <ol>
+              <li>Una persona preme "Condividi": Postilla crea un progetto privato su GitHub o GitLab, da cui invitare i colleghi.</li>
+              <li>I colleghi premono "Apri un progetto condiviso" e incollano l'indirizzo ricevuto.</li>
+              <li>Ognuno scrive sul proprio computer. "Salva versione" mette da parte il lavoro con un nome.</li>
+              <li>"Sincronizza" manda le tue versioni e porta quelle degli altri. Le modifiche di più persone <span class="segno">si uniscono frase per frase</span>.</li>
+            </ol>
+            <p>Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano come sono finché non confermi.</p>
+            <p>Su un altro server Git, per esempio in rete locale, si usa un repository vuoto già preparato da chi lo gestisce.</p>
+          </div>
+          <div class="nota" role="note">
+            <strong>Non ancora provato dal vero</strong>
+            <p>Accesso, condivisione, inviti, apertura di un progetto condiviso e sincronizzazione non sono ancora stati provati con GitHub, GitLab o un server in rete locale. Non affidare a Postilla l'unica copia di un lavoro.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="serve">
+        <div class="riga">
+          <div>
+            <h2 id="serve">Che cosa serve</h2>
+            <ul>
+              <li><strong>Windows.</strong> Postilla è stata provata solo su Windows 11. Su macOS e Linux non è mai stata provata.</li>
+              <li><strong>Git</strong> 2.41 o successivo, per versioni e sincronizzazione. Si installa a parte.</li>
+              <li><strong>MiKTeX</strong>, per il PDF. Si installa a parte; TeX Live e Tectonic non sono supportati.</li>
+              <li><strong>Per condividere:</strong> un account GitHub o GitLab, oppure l'accesso a un server Git. Su GitHub e GitLab si entra per ora con una chiave personale (token), che Postilla ti aiuta a creare.</li>
+            </ul>
+            <p><a href="installa/">Come installare Git e MiKTeX, passo per passo</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="stato">
+        <div class="riga">
+          <div>
+            <h2 id="stato">A che punto è</h2>
+            <p>Postilla è un prototipo, alla versione 0.1.1.</p>
+            <ul>
+              <li>Non ci sono pacchetti pronti da scaricare. Quelli costruiti dal codice non sono firmati, quindi il sistema mostra un avviso al primo avvio.</li>
+              <li>GitHub e GitLab non sono ancora stati provati dal vero, e l'accesso dal browser non è attivo.</li>
+              <li>I nomi degli autori di versioni e commenti non sono verificati: chi scrive nel repository può usare qualsiasi nome.</li>
+            </ul>
+            <p><span class="segno">Apri solo progetti e cartelle di persone di cui ti fidi.</span></p>
+          </div>
+          <div class="nota" role="note">
+            <strong>Perché conta di chi ti fidi</strong>
+            <p>Prima di creare il PDF, Postilla chiede il permesso. Se dici di sì, il progetto può eseguire codice sul tuo computer: la domanda non controlla che cosa farà. Anche la cartella <code>.git</code> ricevuta da altri può far contattare un server a Windows.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="aperto">
+        <div class="riga">
+          <div>
+            <h2 id="aperto">Open source</h2>
+            <p>Il codice è pubblico, con licenza <a href="https://github.com/backsofangels/postilla/blob/main/LICENSE">Apache 2.0</a>. Problemi e proposte passano dalle <a href="https://github.com/backsofangels/postilla/issues">segnalazioni su GitHub</a>.</p>
+            <p><a href="https://github.com/backsofangels/postilla">github.com/backsofangels/postilla</a></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="foglio">Postilla, editor LaTeX open source. Questa pagina non usa script, cookie o tracciamento.</div>
+    </footer>
+  </body>
+</html>
