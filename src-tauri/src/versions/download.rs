@@ -226,8 +226,10 @@ impl Repository<'_> {
 
     /// Writes the files of `version`. The large ones arrive first: writing needs no token, and so has none.
     fn write_files(&self, address: &str, version: &str, args: &[&str]) -> Result<Output, Error> {
-        // Without git-lfs this fails, and then nothing needs it. With it, what is missing stops the writing.
-        self.stoppable(address, &[&["lfs", "fetch", "origin", version]])?;
+        // Without git-lfs or without access this fails: the writing then says whether anything is missing.
+        if let Err(Error::Stopped) = self.stoppable(address, &[&["lfs", "fetch", "origin", version]]) {
+            return Err(Error::Stopped);
+        }
         self.tokenless(args)
     }
 
