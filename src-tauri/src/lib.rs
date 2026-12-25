@@ -171,6 +171,9 @@ fn choose_shared_folder(window: WebviewWindow, folder: State<SharedFolder>) -> R
 /// The question before a download, with the address in it. Unencrypted `http` has its own.
 fn download_question(language: &str, address: &str) -> Result<[String; 3], Error> {
     let address = Downloads::address(address)?;
+    if !showable(&address) {
+        return Err(Error::BadAddress);
+    }
     let keys = if address.starts_with("http://") { DOWNLOAD_HTTP } else { DOWNLOAD };
     let [question, yes, no] = dialog_texts(language, keys)?;
     Ok([question.replace("{address}", &address), yes, no])
@@ -687,7 +690,7 @@ fn list_projects(
 
 /// Whether `text` can be shown in a question without hiding or reordering parts of it.
 fn showable(text: &str) -> bool {
-    let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     !text.chars().any(|c| c.is_control() || hidden(c))
 }
 
@@ -1023,6 +1026,11 @@ mod tests {
         let safe = ask("git.example.invalid/a/b");
         assert!(safe.contains("https://git.example.invalid/a/b") && !safe.contains("not encrypted"), "{safe}");
         assert_eq!(download_question("en", "C:/cartella"), Err(Error::BadAddress));
+        for hidden in ['\u{ad}', '\u{61c}', '\u{2060}', '\u{2064}', '\u{202e}', '\u{feff}'] {
+            let address = format!("https://git.example.invalid/a{hidden}b");
+            assert_eq!(download_question("en", &address), Err(Error::BadAddress), "{hidden:?}");
+            assert!(!showable(&address));
+        }
     }
 
     #[test]
