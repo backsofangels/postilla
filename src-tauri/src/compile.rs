@@ -18,6 +18,7 @@ use crate::project::{Error, relative, resolve, walk};
 use crate::synctex::{self, Place};
 use crate::tools::{Runner, plain, program, search_path};
 
+const LUALATEX_SETTING: &str = "lualatex";
 const MAX_PASSES: usize = 5;
 /// The files LaTeX writes for its own next pass.
 const PASS_FILES: &[&str] = &["aux", "bbl", "bcf", "ind", "lof", "lot", "nav", "out", "toc"];
@@ -29,6 +30,34 @@ const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 /// shortcut: a project can hold a `.synctex.gz` that unpacks without end, so only this much
 /// is read. Raise it if a real document ever has more SyncTeX data.
 const MAX_SYNCTEX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Whether LuaLaTeX was turned on for this computer. Its file is in the config folder of the app.
+/// Missing or unreadable means off.
+pub fn lualatex_allowed(config: &Path) -> bool {
+    fs::read(config.join(LUALATEX_SETTING)).is_ok_and(|value| value == b"on")
+}
+
+pub fn allow_lualatex(config: &Path, allow: bool) -> Result<(), Error> {
+    let file = config.join(LUALATEX_SETTING);
+    if allow {
+        fs::create_dir_all(config)?;
+        fs::write(file, "on")?;
+    } else if let Err(error) = fs::remove_file(file)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// What the user allows. The web side cannot say either of them.
+#[derive(Clone, Copy)]
+pub struct Allowed {
+    /// The open project may run code.
+    pub project: bool,
+    /// LuaLaTeX is turned on for this computer.
+    pub lualatex: bool,
+}
 
 /// MiKTeX is told apart by its own control programs, which no other distribution has.
 /// shortcut: on Unix a shared folder like /usr/bin could hold these next to the engines of another
@@ -233,6 +262,8 @@ pub struct Outcome {
     log: String,
     /// Nothing ran: the user has not said that the project can be trusted.
     needs_permission: bool,
+    /// Nothing ran: the article asks for LuaLaTeX, which is off.
+    lualatex_off: bool,
 }
 
 /// A line of a file of the project.
@@ -311,10 +342,10 @@ impl Compiler {
         root: &Path,
         path: &str,
         shown: &str,
-        trusted: bool,
+        allowed: Allowed,
         cache: &Path,
     ) -> Result<Outcome, Error> {
-        self.compile_with(&search_path(), root, path, shown, trusted, cache)
+        self.compile_with(&search_path(), root, path, shown, allowed, cache)
     }
 
     fn compile_with(
@@ -323,7 +354,7 @@ impl Compiler {
         root: &Path,
         path: &str,
         shown: &str,
-        trusted: bool,
+        allowed: Allowed,
         cache: &Path,
     ) -> Result<Outcome, Error> {
         let _turn = self.turn.lock().unwrap();
@@ -331,15 +362,18 @@ impl Compiler {
         let main = find_main(root, path, shown)?;
         let bin = find_miktex(folders, root).ok_or(Error::NoEngine)?;
         let requested = requested_program(&source(&main));
-        // Compiling a project runs what it says, so before the yes of the user nothing starts.
-        if !trusted {
+        // LuaLaTeX lets a document run code. Compiling a project runs what it says, so before the
+        // yes of the user nothing starts.
+        let lualatex_off = requested == "lualatex" && !allowed.lualatex;
+        if lualatex_off || !allowed.project {
             return Ok(Outcome {
                 main: relative(root, &main)?,
                 ok: false,
                 pdf: false,
                 missing_tool: None,
                 log: String::new(),
-                needs_permission: true,
+                needs_permission: !lualatex_off,
+                lualatex_off,
             });
         }
         let folder = main.parent().ok_or(Error::Io)?;
@@ -365,7 +399,7 @@ impl Compiler {
         let written = modified(&pdf).is_some_and(|now| Some(now) != before);
         *self.pdf.lock().unwrap() = pdf.is_file().then(|| (pdf, job.folder.clone()));
         let main = relative(root, &main)?;
-        Ok(Outcome { main, ok, pdf: written, missing_tool, log, needs_permission: false })
+        Ok(Outcome { main, ok, pdf: written, missing_tool, log, needs_permission: false, lualatex_off: false })
     }
 
     pub fn read_pdf(&self) -> Result<Vec<u8>, Error> {
@@ -686,6 +720,45 @@ mod tests {
         assert_eq!(main("solo.tex"), "solo.tex");
     }
 
+    const fn allowed(project: bool, lualatex: bool) -> Allowed {
+        Allowed { project, lualatex }
+    }
+
+    #[test]
+    fn keeps_lualatex_off_until_turned_on() {
+        let (temp, _) = project(&[]);
+        let config = temp.path().join("config");
+        assert!(!lualatex_allowed(&config));
+        assert_eq!(allow_lualatex(&config, false), Ok(()));
+        allow_lualatex(&config, true).unwrap();
+        assert!(lualatex_allowed(&config));
+        fs::write(config.join(LUALATEX_SETTING), "yes").unwrap();
+        assert!(!lualatex_allowed(&config));
+        allow_lualatex(&config, false).unwrap();
+        assert!(!lualatex_allowed(&config));
+        fs::create_dir(config.join(LUALATEX_SETTING)).unwrap();
+        assert!(!lualatex_allowed(&config));
+
+        // Empty programs stand for MiKTeX, without LuaLaTeX: nothing is started.
+        let tools = ["miktex", "initexmf", "pdflatex"].map(|n| format!("bin/{n}{EXE_SUFFIX}"));
+        let (_temp, installed) = project(&tools.each_ref().map(|name| (name.as_str(), "")));
+        let folders = [installed.join("bin")];
+        let lua = format!("%!tex TS-Program = LuaLaTeX\n{DOCUMENT}");
+        // A copy of the setting inside the project counts for nothing.
+        let chapter = "% !TEX root = ../main.tex\n";
+        let (_temp2, root) = project(&[("main.tex", &lua), ("parti/uno.tex", chapter), (LUALATEX_SETTING, "on")]);
+        let cache = temp.path().join("cache");
+        let off = allowed(true, lualatex_allowed(&temp.path().join("empty")));
+        for path in ["main.tex", "parti/uno.tex"] {
+            let outcome = Compiler::default().compile_with(&folders, &root, path, "", off, &cache).unwrap();
+            assert!(outcome.lualatex_off && !outcome.ok && !outcome.needs_permission, "{outcome:?}");
+            assert!(outcome.missing_tool.is_none() && !cache.exists(), "{outcome:?}");
+        }
+        // Turned on, it is the program that gets looked for.
+        let outcome = Compiler::default().compile_with(&folders, &root, "main.tex", "", allowed(true, true), &cache);
+        assert_eq!(outcome.unwrap().missing_tool, Some("lualatex"));
+    }
+
     #[test]
     fn does_nothing_without_trust() {
         // Empty programs: had one of them been started, `compile` would fail.
@@ -700,7 +773,7 @@ mod tests {
             let compiler = Compiler::default();
             *compiler.pdf.lock().unwrap() = Some((root.join("old.pdf"), plain(&root)));
             let folders = [installed.join("bin")];
-            let refused = compiler.compile_with(&folders, &root, "parti/main.tex", "", false, &cache).unwrap();
+            let refused = compiler.compile_with(&folders, &root, "parti/main.tex", "", allowed(false, true), &cache).unwrap();
             assert!(refused.needs_permission && !refused.ok && !refused.pdf, "{refused:?}");
             assert!(refused.log.is_empty() && refused.missing_tool.is_none(), "{refused:?}");
             assert_eq!(refused.main, "parti/main.tex");
@@ -772,7 +845,7 @@ mod tests {
         let compiler = Compiler::default();
         for latex in ["pdflatex", "xelatex", "lualatex", "pdflatex"] {
             fs::write(root.join("main.tex"), format!("% !TEX program = {latex}\n{DOCUMENT}")).unwrap();
-            let outcome = compiler.compile(&root, "main.tex", "", true, &cache).unwrap();
+            let outcome = compiler.compile(&root, "main.tex", "", allowed(true, true), &cache).unwrap();
             let banner = match latex {
                 "xelatex" => "This is XeTeX",
                 "lualatex" => "This is LuaHBTeX",
@@ -918,7 +991,7 @@ mod tests {
         check_places(&compiler, &job);
         // The same through `compile`, which remembers the folder of the main file by itself.
         let compiler = Compiler::default();
-        compiler.compile(&root, "capitoli/metodo.tex", "", true, &temp.path().join("cache")).unwrap();
+        compiler.compile(&root, "capitoli/metodo.tex", "", allowed(true, false), &temp.path().join("cache")).unwrap();
         compiler.read_pdf().unwrap();
         let place = compiler.find_in_pdf(&root, "capitoli/metodo.tex", 1).unwrap();
         assert_eq!(place.map(|p| p.page), Some(2));
@@ -1019,7 +1092,7 @@ mod tests {
         let compiler = Compiler::default();
         let save = |new: &str| crate::project::save(&root, "main.tex", new, text);
         std::thread::scope(|scope| {
-            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", true, &temp.path().join("out")));
+            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", allowed(true, true), &temp.path().join("out")));
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             let mut held = false;
             while !held && std::time::Instant::now() < deadline {
@@ -1040,7 +1113,7 @@ mod tests {
         let (temp, root) = project(&[("main.tex", "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}")]);
         let compiler = Compiler::default();
         std::thread::scope(|scope| {
-            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", true, &temp.path().join("out")));
+            let run = scope.spawn(|| compiler.compile(&root, "main.tex", "", allowed(true, true), &temp.path().join("out")));
             std::thread::sleep(std::time::Duration::from_secs(3));
             assert!(!run.is_finished());
             compiler.stop();
