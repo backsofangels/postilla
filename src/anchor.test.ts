@@ -23,3 +23,34 @@ test("says when nothing is left", () => {
   expect(at("Tutto un altro testo.")).toBeUndefined();
   expect(locate("", { before: "", quote: "", after: "" })).toBeUndefined();
 });
+
+test("finds nothing when the words are in too many places to compare", () => {
+  const anchor = { before: "prima ", quote: "uno", after: " dopo" };
+  expect(locate("uno ".repeat(1000), anchor)).toMatchObject({ found: true });
+  expect(locate("uno ".repeat(1001), anchor)).toBeUndefined();
+  expect(locate(`${"uno ".repeat(1001)}prima uno dopo`, anchor)).toMatchObject({ found: true });
+});
+
+test.each([
+  ["a", "a"],
+  ["a".repeat(1_000_000), "b" + "a".repeat(5000)],
+  ["a".repeat(1_000_000), "a".repeat(5000)],
+  ["a", "ab" + "a".repeat(5000)],
+  ["a", "a".repeat(5000) + "b"],
+])("gives up on crafted comments quickly (%#)", (piece, quote) => {
+  const long = piece.repeat(Math.ceil(1_000_000 / piece.length));
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) locate(long, { before: "x".repeat(1000), quote, after: "y".repeat(1000) });
+  expect(performance.now() - start).toBeLessThan(3000);
+  // The same around the words, under the one budget of all the comments of a file.
+  const context = { before: "ab" + "a".repeat(58), quote, after: "ab" + "a".repeat(58) };
+  const shared = performance.now();
+  for (let i = 0; i < 200; i++) locate(long, context, shared + 1000);
+  expect(performance.now() - shared).toBeLessThan(3000);
+});
+
+test("tells apart long quotes with the same start", () => {
+  const start = "x".repeat(100);
+  const both = `${start} uno. ${start} due.`;
+  expect(locate(both, { before: "", quote: `${start} due`, after: "" })).toMatchObject({ from: both.lastIndexOf(start) });
+});

@@ -32,7 +32,7 @@ use versions::{
 
 /// The open project folder. Only the folder dialog can change it, or a project just downloaded or created
 /// in a new folder, so the web side cannot reach files the user did not choose. With it, whether the user said that
-/// it may run code, which the web side cannot say in their place.
+/// it may run code, which the web side cannot say in their place. A sync that changes files takes that back.
 #[derive(Default)]
 struct Root(Mutex<Option<OpenFolder>>);
 
@@ -78,6 +78,30 @@ impl Root {
             }
             _ => false,
         }
+    }
+
+    /// Takes back the permission, and says whether there was one. False if `folder` is no longer the open one.
+    fn distrust(&self, folder: &Path) -> bool {
+        match self.0.lock().unwrap().as_mut() {
+            Some(open) if open.path == folder => std::mem::take(&mut open.trusted),
+            _ => false,
+        }
+    }
+
+    /// Runs `work`, which may change the files of `folder` and then says that it did. The permission is
+    /// off meanwhile, and `stop` ends a run that had it: nothing compiles received files without a new yes.
+    fn changing<T>(&self, folder: &Path, stop: impl Fn(), work: impl FnOnce() -> (T, bool)) -> T {
+        let trusted = self.distrust(folder);
+        stop();
+        let (result, changed) = work();
+        if changed {
+            self.distrust(folder);
+            // A run allowed while the work was going on may still be there.
+            stop();
+        } else if trusted {
+            self.trust(folder);
+        }
+        result
     }
 
     /// Returns the folder name.
@@ -138,30 +162,64 @@ fn choose_shared_folder(window: WebviewWindow, folder: State<SharedFolder>) -> R
     Ok(Some(shown))
 }
 
+/// The question before a download, with the address in it. Unencrypted `http` has its own.
+fn download_question(language: &str, address: &str) -> Result<[String; 3], Error> {
+    let address = Downloads::address(address)?;
+    let keys = if address.starts_with("http://") { DOWNLOAD_HTTP } else { DOWNLOAD };
+    let [question, yes, no] = dialog_texts(language, keys)?;
+    Ok([question.replace("{address}", &address), yes, no])
+}
+
 /// Downloads a shared project in a new folder and opens it. Returns the folder name.
+/// Asked here first: the web side alone cannot have the computer contact a server.
 #[tauri::command(async)]
 fn open_shared(
+    window: WebviewWindow,
     app: AppHandle,
     root: State<Root>,
     folder: State<SharedFolder>,
     downloads: State<Downloads>,
     address: &str,
     name: &str,
+    // shortcut: optional until the web side sends it; then make it required.
+    language: Option<&str>,
 ) -> Result<String, Error> {
+    let [question, yes, no] = download_question(language.unwrap_or_default(), address)?;
+    if !confirm(window, question, yes, no) {
+        return Err(Error::Stopped);
+    }
     root.open_with(downloads.download(&folder.get(&app)?, address, name)?, true)
 }
 
 /// Creates a project from a template in the folder of the shared projects and opens it. Returns its name.
+/// Asked here first: the web side alone cannot write a folder on the computer. `interface` is the language
+/// of the question, `language` the one of the text.
 #[tauri::command(async)]
 fn create_project(
+    window: WebviewWindow,
     app: AppHandle,
     root: State<Root>,
     folder: State<SharedFolder>,
     template: Template,
     language: Language,
     name: &str,
+    interface: &str,
 ) -> Result<String, Error> {
-    root.open(templates::create(&folder.get(&app)?, template, language, name)?)
+    let parent = folder.get(&app)?;
+    let [question, yes, no] = create_question(interface, &parent, name)?;
+    if !confirm(window, question, yes, no) {
+        return Err(Error::Stopped);
+    }
+    root.open(templates::create(&parent, template, language, name)?)
+}
+
+/// The question before a new project, with where it goes. A name that would be refused is not shown.
+fn create_question(language: &str, parent: &Path, name: &str) -> Result<[String; 3], Error> {
+    let name = name.trim();
+    files::check_name(name)?;
+    let [question, yes, no] = dialog_texts(language, CREATE)?;
+    // The folder last: its own path may contain `{name}`.
+    Ok([question.replace("{name}", name).replace("{folder}", &parent.to_string_lossy()), yes, no])
 }
 
 #[tauri::command(async)]
@@ -281,6 +339,9 @@ fn dialog_texts(language: &str, keys: [&str; 3]) -> Result<[String; 3], Error> {
 
 const TRUST: [&str; 3] = ["pdf.trustWarning", "pdf.allowTrust", "files.keep"];
 const LUALATEX: [&str; 3] = ["lualatex.warning", "lualatex.allow", "files.keep"];
+const DOWNLOAD: [&str; 3] = ["shared.warning", "shared.confirm", "files.keep"];
+const DOWNLOAD_HTTP: [&str; 3] = ["shared.httpWarning", "shared.confirm", "files.keep"];
+const CREATE: [&str; 3] = ["project.warning", "project.confirm", "files.keep"];
 
 /// Asks here, with words the web side cannot change. True if the open project is now trusted.
 #[tauri::command(async)]
@@ -335,9 +396,11 @@ fn compile(
     shown: &str,
 ) -> Result<Outcome, Error> {
     let cache = app.path().app_cache_dir().map_err(|_| Error::Io)?.join("build");
-    let (folder, trusted) = root.current()?;
+    let folder = root.get()?;
     let config = config_folder(&app)?;
-    let allowed = Allowed { project: trusted, config: &config };
+    // Read when the run starts, not now: a sync may take the permission back while this one waits.
+    let trusted = || root.current().is_ok_and(|(open, trusted)| trusted && open == folder);
+    let allowed = Allowed { project: &trusted, config: &config };
     compiler.compile(&folder, path, shown, allowed, &cache)
 }
 
@@ -448,7 +511,25 @@ async fn restore_version(
     before: String,
     author: Option<Author>,
 ) -> Result<Vec<String>, Error> {
-    background(app, move |root, versions| versions.open(&root.get()?)?.restore(&id, &message, &before, author)).await
+    let handle = app.clone();
+    background(app, move |root, versions| {
+        let folder = root.get()?;
+        let repository = versions.open(&folder)?;
+        let stop = || handle.state::<Compiler>().stop();
+        root.changing(&folder, stop, || {
+            let result = repository.restore(&id, &message, &before, author);
+            // Only these two surely left the files as they were.
+            let unchanged = matches!(&result, Err(Error::NoChanges)) || matches!(&result, Ok(way) if !way.is_empty());
+            (result, !unchanged)
+        })
+    })
+    .await
+}
+
+/// The name and address the project brings, not yet confirmed on this computer: to prefill the question.
+#[tauri::command]
+async fn proposed_author(app: AppHandle) -> Result<Option<Author>, Error> {
+    background(app, move |root, versions| asked(root, versions)?.proposed_author()).await
 }
 
 #[tauri::command]
@@ -464,7 +545,17 @@ async fn sync(
     resolution: Option<Resolution>,
     author: Option<Author>,
 ) -> Result<Synced, Error> {
-    background(app, move |root, versions| asked(root, versions)?.sync(&message, &joined, resolution, author)).await
+    let handle = app.clone();
+    background(app, move |root, versions| {
+        let folder = root.get()?;
+        let repository = asked(root, versions)?;
+        let stop = || handle.state::<Compiler>().stop();
+        root.changing(&folder, stop, || {
+            let result = repository.sync(&message, &joined, resolution, author);
+            (result, repository.touched())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -491,6 +582,13 @@ pub fn run() {
         .manage(Compiler::default())
         .manage(Versions::default())
         .manage(LastReplacement::default())
+        .setup(|app| {
+            // Without the folder the author is asked again after closing, no worse.
+            if let Ok(folder) = config_folder(app.handle()) {
+                app.state::<Versions>().remember_in(&folder);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             open_folder,
             shared_name,
@@ -508,6 +606,7 @@ pub fn run() {
             remove_item,
             list_comments,
             add_comment,
+            proposed_author,
             add_files,
             search_project,
             replace_in_project,
@@ -569,6 +668,28 @@ mod tests {
     }
 
     #[test]
+    fn asks_again_after_a_sync_that_changed_files() {
+        let project = tempfile::tempdir().unwrap();
+        let root = Root::default();
+        root.open(project.path().to_owned()).unwrap();
+        let folder = root.get().unwrap();
+        let sync = |changed| {
+            let stop = || assert!(!root.current().unwrap().1);
+            root.changing(&folder, stop, || (assert!(!root.current().unwrap().1), changed));
+            root.current().unwrap().1
+        };
+        // Without a permission none appears.
+        assert!(!sync(false));
+        assert!(root.trust(&folder) && sync(false));
+        assert!(!sync(true));
+
+        // A yes given while the files were changing counts for nothing, and ends what it started.
+        let stops = std::cell::Cell::new(0);
+        root.changing(&folder, || stops.set(stops.get() + 1), || (assert!(root.trust(&folder)), true));
+        assert!(stops.get() == 2 && !root.current().unwrap().1);
+    }
+
+    #[test]
     fn runs_no_git_until_the_user_asks_for_it() {
         let project = tempfile::tempdir().unwrap();
         // Git would refuse this one, so an answer without error also shows that it did not look.
@@ -594,8 +715,27 @@ mod tests {
     }
 
     #[test]
+    fn states_the_address_before_a_download() {
+        let ask = |address| download_question("en", address).unwrap()[0].clone();
+        let plain = ask("http://anna:segreta@git.example.invalid/a/b");
+        assert!(plain.contains("http://git.example.invalid/a/b") && plain.contains("not encrypted"), "{plain}");
+        assert!(!plain.contains("segreta"), "{plain}");
+        let safe = ask("git.example.invalid/a/b");
+        assert!(safe.contains("https://git.example.invalid/a/b") && !safe.contains("not encrypted"), "{safe}");
+        assert_eq!(download_question("en", "C:/cartella"), Err(Error::BadAddress));
+    }
+
+    #[test]
+    fn states_where_a_new_project_goes() {
+        let parent = Path::new("Documenti");
+        let [question, ..] = create_question("en", parent, " Tesi ").unwrap();
+        assert!(question.contains("\"Tesi\"") && question.contains("Documenti"), "{question}");
+        assert_eq!(create_question("en", parent, "a\nb"), Err(Error::BadName));
+    }
+
+    #[test]
     fn asks_in_both_languages() {
-        for keys in [TRUST, LUALATEX] {
+        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE] {
             for language in ["it", "en"] {
                 let texts = dialog_texts(language, keys).unwrap();
                 assert!(texts.iter().all(|text| !text.is_empty()), "{language}");

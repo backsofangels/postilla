@@ -72,14 +72,16 @@ pub fn create(root: &Path, folder: &str, name: &str, is_folder: bool) -> Result<
 pub fn rename(root: &Path, path: &str, name: &str) -> Result<String, Error> {
     let from = item(root, path)?;
     let mut name = name.trim().to_owned();
-    if let Some(extension) = Path::new(path).extension().filter(|_| !name.contains('.') && !from.is_dir()) {
+    if let Some(extension) = Path::new(path).extension().filter(|_| !name.contains('.') && !from.symlink_metadata().is_ok_and(|data| data.is_dir() || data.is_symlink() && from.extension().is_none())) {
         name = format!("{name}.{}", extension.to_string_lossy());
     }
     check_name(&name)?;
     let to = from.with_file_name(&name);
     // On Windows and macOS another case is the same file: there it is not in the way.
-    let same = to.symlink_metadata().is_ok() && to != from && to.canonicalize().ok() == from.canonicalize().ok();
-    if !same || from.is_symlink() {
+    // A link is never followed, not even to compare.
+    let real = |path: &Path| path.symlink_metadata().is_ok_and(|data| !data.is_symlink());
+    let same = real(&to) && real(&from) && to != from && to.canonicalize().ok() == from.canonicalize().ok();
+    if !same {
         free(&to)?;
     }
     fs::rename(&from, &to)?;

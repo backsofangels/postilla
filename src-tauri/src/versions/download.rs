@@ -102,6 +102,11 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    /// The address that `download` would contact, protocol included, without name and password of the web ones.
+    pub fn address(address: &str) -> Result<String, Error> {
+        clean(address).ok_or(Error::BadAddress)
+    }
+
     /// Waits until the unfinished files are gone, but not forever: the app may be closing.
     pub fn stop(&self) {
         self.git.stop();
@@ -194,6 +199,7 @@ impl Repository<'_> {
         // No file is written before this: the filters of git-lfs would already follow what arrived.
         if self.has_versions()? {
             self.check_lfs_of("HEAD")?;
+            self.refuse_lfs_elsewhere()?;
             let output = self.stoppable(&[&["checkout", "-q", "-f"]])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
@@ -208,6 +214,7 @@ impl Repository<'_> {
                 _ => ["origin/main", "origin/master"].into_iter().find(|n| lines.contains(n)).ok_or(Error::NoCounterpart)?,
             };
             self.check_lfs_of(line)?;
+            self.refuse_lfs_elsewhere()?;
             let output = self.stoppable(&[&["switch", "-q", "--track", line]])?;
             if !output.status.success() {
                 return Err(unreachable(&output));

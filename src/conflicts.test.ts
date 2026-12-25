@@ -1,3 +1,4 @@
+import { visible } from "./window";
 import { expect, test } from "vitest";
 import { both, common } from "./conflicts";
 
@@ -12,4 +13,8 @@ test("keeps both sentences apart", () => {
   expect(both("Uno.", "Due.")).toBe("Uno. Due.");
   expect(both("Uno.\n", "Due.\n")).toBe("Uno.\nDue.\n");
   expect(both("", "Due.")).toBe("Due.");
+});
+
+test("writes invisible and direction characters as codes", () => {
+  expect(visible("a\u202eb\u200bc\u0007\n\tè")).toBe("a[U+202E]b[U+200B]c[U+0007]\n\tè");
 });

@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { $, element } from "./window";
+import { $, element, visible } from "./window";
 
 export interface Conflict {
   path: string;
@@ -32,7 +32,7 @@ export function chooseTexts(conflicts: Conflict[]): Promise<Picks[] | undefined>
   $("conflicts-list").replaceChildren(
     ...conflicts.map((conflict, file) => {
       const section = element("section");
-      section.append(element("h2", conflict.path));
+      section.append(element("h2", visible(conflict.path)));
       for (let index = 0; index < picked[file].length; index++) {
         const pick = (value: Pick) => {
           picked[file][index] = value;
@@ -60,15 +60,15 @@ export function chooseTexts(conflicts: Conflict[]): Promise<Picks[] | undefined>
 
 function sentence(conflict: Conflict, index: number, name: string, pick: (value: Pick) => void) {
   const { section, before, mine, theirs, after } = conflict.choices[index];
-  const who = conflict.who || t("conflicts.someone");
+  const who = visible(conflict.who) || t("conflicts.someone");
   const group = element("fieldset");
-  group.append(element("legend", section ? t("conflicts.sentenceIn", { who, section }) : t("conflicts.sentence", { who })));
+  group.append(element("legend", section ? t("conflicts.sentenceIn", { who, section: visible(section) }) : t("conflicts.sentence", { who })));
   const preview = element("p", "", "text");
   const result = element("mark");
-  preview.append(before, result, after);
+  preview.append(visible(before), result, visible(after));
   const text = { mine, theirs, both: both(mine, theirs) };
   const choose = (value: Pick) => {
-    result.textContent = text[value];
+    result.textContent = visible(text[value]);
     preview.hidden = false;
     title.hidden = false;
     pick(value);
@@ -88,7 +88,7 @@ function sentence(conflict: Conflict, index: number, name: string, pick: (value:
 }
 
 function wholeFile({ who: name, mine, theirs }: Conflict, group: string, pick: (value: Pick) => void) {
-  const who = name || t("conflicts.someone");
+  const who = visible(name) || t("conflicts.someone");
   const fields = element("fieldset");
   fields.append(element("legend", t(mine && theirs ? "conflicts.file" : "conflicts.deleted", { who })));
   const cards = element("div", "", "cards");
@@ -131,6 +131,10 @@ export function common(a: string, b: string): [number, number] {
 function marked(text: string, start: number, end: number) {
   const shown = element("span", "", "text");
   if (!text.trim()) shown.append(element("em", t("conflicts.deletedSentence")));
-  else shown.append(text.slice(0, start), element("mark", text.slice(start, text.length - end)), text.slice(text.length - end));
+  // Cut before writing the codes: the places are those of the text as it is.
+  else {
+    const cut = [text.slice(0, start), text.slice(start, text.length - end), text.slice(text.length - end)].map(visible);
+    shown.append(cut[0], element("mark", cut[1]), cut[2]);
+  }
   return shown;
 }

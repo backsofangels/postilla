@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::compile::is_main;
-use crate::project::relative;
+use crate::project::{MAX_BYTES, read_bounded, relative};
 use crate::search::sources;
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -50,7 +50,9 @@ macro_rules! regex {
 
 pub fn collect(root: &Path) -> Symbols {
     let mut found = Symbols { files: sources(root, &INCLUDED), ..Symbols::default() };
-    let read = |path: &str| String::from_utf8_lossy(&fs::read(root.join(path)).unwrap_or_default()).into_owned();
+    let read = |path: &str| {
+        String::from_utf8_lossy(&read_bounded(&root.join(path), MAX_BYTES).unwrap_or_default()).into_owned()
+    };
     for path in sources(root, &["tex", "ltx", "sty", "cls"]) {
         scan(&read(&path), &path, &mut found);
     }

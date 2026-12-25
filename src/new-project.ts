@@ -66,7 +66,7 @@ export class NewProject {
     let opened = false;
     let problem: unknown;
     const template = $("new-project-template").querySelector<HTMLInputElement>("input:checked")!.value;
-    const values = { template, language: this.#language.value, name: this.#name.value.trim() };
+    const values = { template, language: this.#language.value, name: this.#name.value.trim(), interface: language };
     this.#clear();
     await busy(this.#dialog, async () => {
       try {
@@ -85,6 +85,8 @@ export class NewProject {
       }
     });
     // Only now: what is inert is not announced, and `busy` moves the focus.
+    // The user said no to the question: nothing to explain.
+    if (problem === "stopped") return this.#confirm.focus();
     if (problem) return this.#explain(problem);
     if (!opened) return;
     this.#name.value = "";

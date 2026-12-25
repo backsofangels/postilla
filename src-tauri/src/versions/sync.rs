@@ -97,15 +97,20 @@ pub(super) fn unreachable(output: &Output) -> Error {
 /// An address without the name and the password it may contain.
 pub(super) fn readable(address: &str) -> String {
     // A `@` in the path must not hide where the address really leads.
+    let mut scheme = "";
     let address = match address.split_once("://") {
-        Some((_, rest)) => {
+        Some((found, rest)) => {
+            // Without encryption the user has to see it.
+            if found.eq_ignore_ascii_case("http") {
+                scheme = "http://";
+            }
             let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
             host.rsplit_once('@').map_or(host, |(_, rest)| rest).to_owned() + path
         }
         None => address.split_once('@').map_or(address, |(_, rest)| rest).to_owned(),
     };
     let address = address.split(['?', '#']).next().unwrap_or_default();
-    address.trim_end_matches('/').trim_end_matches(".git").to_owned()
+    scheme.to_owned() + address.trim_end_matches('/').trim_end_matches(".git")
 }
 
 impl Repository<'_> {
@@ -126,32 +131,45 @@ impl Repository<'_> {
     }
 
     fn shared(&self) -> Result<Shared, Error> {
+        let shared = self.line()?;
+        // Looking at a network folder is enough to contact it.
+        if self.network_remote {
+            return Err(Error::OnlyServers);
+        }
+        // The user is shown one place, and sending would reach them all.
+        let output = self.output(&["remote", "get-url", "--push", "--all", "--", &shared.remote], None)?;
+        if output.status.success() && text(&output.stdout).lines().count() > 1 {
+            return Err(Error::UnsafeSettings);
+        }
+        Ok(shared)
+    }
+
+    fn line(&self) -> Result<Shared, Error> {
         if self.prefix.is_none() {
             return Err(Error::NoShared);
         }
         self.check_ready()?;
         let branch = text(&self.run(&["symbolic-ref", "--short", "HEAD"])?).trim_end().to_owned();
-        let setting = |name: &str| self.setting(&format!("branch.{branch}.{name}"));
-        if let (Some(remote), Some(theirs)) = (setting("remote")?, setting("merge")?)
-            && remote != "."
-        {
-            return Ok(Shared { remote, branch, theirs, known: true });
-        }
-        let remotes = text(&self.run(&["remote"])?);
-        let mut names = remotes.lines();
-        let remote = match (names.next(), names.next()) {
-            (Some(only), None) => only,
-            _ => remotes.lines().find(|name| *name == "origin").ok_or(Error::NoShared)?,
-        };
-        let theirs = format!("refs/heads/{branch}");
-        Ok(Shared { remote: remote.to_owned(), branch, theirs, known: false })
+        let (remote, theirs) = self.chosen_remote(&branch)?;
+        let known = theirs.is_some();
+        let theirs = theirs.unwrap_or_else(|| format!("refs/heads/{branch}"));
+        Ok(Shared { remote: remote.ok_or(Error::NoShared)?, branch, theirs, known })
     }
 
     /// Where the versions go, in words the user can recognise.
     pub fn place(&self) -> Result<String, Error> {
         let remote = self.shared()?.remote;
-        let address = self.output(&["remote", "get-url", "--push", &remote], None)?;
-        Ok(readable(if address.status.success() { text(&address.stdout) } else { remote }.trim()))
+        let (fetch, push) = self.addresses(&remote)?;
+        let shown = |found: &[String]| readable(found.first().unwrap_or(&remote).trim());
+        let (fetch, push) = (shown(&fetch), shown(&push));
+        // Received from one place and sent to another: the user has to see both.
+        Ok(if fetch == push { push } else { format!("⇣ {fetch} ⇡ {push}") })
+    }
+
+    /// True once `sync` changed a file, also when it then failed. Also outside the open folder: a document
+    /// can read from there.
+    pub fn touched(&self) -> bool {
+        self.touched.get()
     }
 
     /// `message` names the version with the user's changes, `joined` the one that unites them with the others.
@@ -164,6 +182,7 @@ impl Repository<'_> {
     ) -> Result<Synced, Error> {
         self.network.start();
         let shared = self.shared()?;
+        self.refuse_lfs_elsewhere()?;
         if author.is_some() {
             self.check_author(&author)?;
             self.set_author(author)?;
@@ -281,6 +300,7 @@ impl Repository<'_> {
         }
         if let Some(before) = before {
             self.keep_seen(&before);
+            self.keep_received(&before, theirs);
         }
         synced.received.extend(received);
         Ok(true)
@@ -324,15 +344,20 @@ impl Repository<'_> {
         let last = self.last()?;
         // What `go_back` would write again.
         self.check_lfs_of(&last)?;
+        self.refuse_lfs_elsewhere()?;
+        let differs = !self.succeeds(&["diff-tree", "--quiet", "-r", &last, next])?;
         let args = ["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next];
         let output = self.output(&args, None)?;
         if output.status.success() {
+            self.touched.set(self.touched.get() || differs);
             return Ok(Vec::new());
         }
         // Git lists the files it refuses to replace, and then it has not touched any.
         let message = text(&output.stderr);
         let refused: Vec<_> = message.lines().filter_map(|l| l.strip_prefix('\t')).map(str::to_owned).collect();
         if refused.is_empty() {
+            // It may have stopped halfway, and `go_back` may not undo all of it.
+            self.touched.set(true);
             self.go_back(&last, next)?;
             return Err(refusal(&output));
         }
@@ -404,6 +429,7 @@ impl Repository<'_> {
             self.only_servers(&shared.remote)?;
             // Another program can have changed it since the project was opened.
             self.check_lfs_here()?;
+            self.refuse_lfs_elsewhere()?;
             let output = self.network(&["lfs", "push", "--", &shared.remote, &shared.branch])?;
             if !output.status.success() {
                 return Err(unreachable(&output));
@@ -469,6 +495,28 @@ pub(super) mod tests {
     pub fn sync(project: &Project) -> Synced {
         let name = if project.read(".git/anna").is_some() { "anna" } else { "marco" };
         project.open().sync("Modifiche", "Riuniti", None, author(name)).unwrap()
+    }
+
+    #[test]
+    fn a_received_attribute_does_not_skip_the_question() {
+        let (anna, marco) = pair();
+        anna.write(".gitattributes", "*.tex merge=union\n");
+        sync(&anna);
+        sync(&marco);
+        anna.write("main.tex", "Uno DUE tre.\n");
+        sync(&anna);
+        marco.write("main.tex", "Uno 2 tre.\n");
+        assert_eq!(sync(&marco).conflicts.len(), 1);
+    }
+
+    #[test]
+    fn does_not_send_to_more_places_than_the_one_shown() {
+        let (anna, _marco) = pair();
+        for address in ["https://one.invalid/a", "https://two.invalid/a"] {
+            anna.git(&["config", "--add", "remote.origin.pushurl", address]);
+        }
+        assert_eq!(anna.open().place(), Err(Error::UnsafeSettings));
+        assert_eq!(anna.open().sync("x", "y", None, author("anna")), Err(Error::UnsafeSettings));
     }
 
     #[test]
@@ -542,6 +590,38 @@ pub(super) mod tests {
             assert_eq!(anna.read(path), marco.read(path));
         }
         assert_eq!(anna.git(&["rev-parse", "HEAD"]), marco.git(&["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn tells_whether_receiving_changed_the_files() {
+        let (anna, marco) = pair();
+        let touched = |resolution| {
+            let repository = marco.open();
+            let synced = repository.sync("Modifiche", "Riuniti", resolution, Some(author("marco").unwrap())).unwrap();
+            (repository.touched(), synced)
+        };
+        // Nothing new, and only sending.
+        assert!(!touched(None).0);
+        marco.write("main.tex", "Uno di Marco.\n");
+        assert!(!touched(None).0);
+        // A fast-forward.
+        sync(&anna);
+        anna.write("capitoli/metodo.tex", "Altro metodo.\n");
+        sync(&anna);
+        assert!(touched(None).0);
+        // A conflict changes nothing, settling it does.
+        sync(&anna);
+        anna.write("main.tex", "Uno di Anna.\n");
+        sync(&anna);
+        marco.write("main.tex", "Uno ancora di Marco.\n");
+        let (changed, stopped) = touched(None);
+        assert!(!changed);
+        let [mine, theirs] = stopped.between.unwrap();
+        let picks = serde_json::json!([{ "path": "main.tex", "picks": ["theirs"] }]);
+        let chosen = serde_json::json!({ "mine": mine, "theirs": theirs, "picks": picks });
+        let (changed, _) = touched(Some(serde_json::from_value(chosen).unwrap()));
+        assert!(changed);
+        assert_eq!(marco.read("main.tex").unwrap(), "Uno di Anna.\n");
     }
 
     #[test]
@@ -763,7 +843,8 @@ pub(super) mod tests {
         for key in ["remote.origin.receivepack", "remote.origin.uploadpack", "core.sshCommand", "merge.x.driver"] {
             marco.git(&["config", key, &touch(key)]);
         }
-        marco.write(".git/info/attributes", "*.tex merge=x\n");
+        // `.git/info/attributes` with this would be refused on opening.
+        marco.write(".gitattributes", "*.tex merge=x\n");
         anna.write("main.tex", "uno\n\ndue\n\ntre\n");
         anna.save("Righe");
         sync(&anna);
@@ -836,6 +917,11 @@ pub(super) mod tests {
         assert_eq!(readable("https://example.org/@github.com/articolo"), "example.org/@github.com/articolo");
         assert_eq!(readable("git@example.org:x@github.com/articolo"), "example.org:x@github.com/articolo");
         assert_eq!(readable("git@example.org:x@github.com"), "example.org:x@github.com");
+        assert_eq!(readable("HTTP://anna@example.org/a.git"), "http://example.org/a");
+        let project = Project::started();
+        project.git(&["remote", "add", "origin", "http://example.invalid/a.git"]);
+        project.git(&["remote", "set-url", "--push", "origin", "https://example.invalid/a.git"]);
+        assert_eq!(project.open().place().unwrap(), "⇣ http://example.invalid/a ⇡ example.invalid/a");
     }
 
     #[test]

@@ -2,13 +2,13 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 use tempfile::NamedTempFile;
 
-const MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Codes only: the sentences are in the translation files.
 #[derive(Debug, PartialEq, Serialize)]
@@ -71,15 +71,29 @@ pub struct Entry {
     folder: bool,
 }
 
-/// `root` must be canonical. Follows links, then refuses what is outside, and the history of Git.
+/// `root` must be canonical. Refuses links, what is outside, and the history of Git.
 pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, Error> {
-    // Before the disk is touched: Windows contacts the server of a network path just to look at it.
-    if Path::new(path).components().any(|part| matches!(part, Component::Prefix(_) | Component::RootDir)) {
-        return Err(Error::Outside);
+    // One name at a time and before following anything: Windows contacts the server of a network
+    // path, or of a link to one, just to look at it.
+    let mut full = root.to_owned();
+    for part in Path::new(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if full != root => {
+                full.pop();
+            }
+            Component::Normal(name) => {
+                full.push(name);
+                if fs::symlink_metadata(&full)?.is_symlink() {
+                    return Err(Error::Outside);
+                }
+            }
+            _ => return Err(Error::Outside),
+        }
     }
-    let full = root.join(path).canonicalize()?;
+    let full = full.canonicalize()?;
     let inside = full.strip_prefix(root).map_err(|_| Error::Outside)?;
-    // After `canonicalize`, so that short names and links are seen for what they are.
+    // After `canonicalize`, so that short names are seen for what they are.
     if inside.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".git")) {
         return Err(Error::Outside);
     }
@@ -115,7 +129,8 @@ pub fn list(root: &Path, path: &str) -> Result<Vec<Entry>, Error> {
         }
         entries.push(Entry {
             path: if path.is_empty() { name.clone() } else { format!("{path}/{name}") },
-            folder: item.path().is_dir(),
+            // Does not follow links: one is listed as a file, and cannot be opened.
+            folder: item.file_type()?.is_dir(),
             name,
         });
     }
@@ -127,12 +142,20 @@ pub fn read(root: &Path, path: &str) -> Result<String, Error> {
     read_full(&resolve(root, path)?)
 }
 
-fn read_full(file: &Path) -> Result<String, Error> {
-    if fs::metadata(file)?.len() > MAX_BYTES {
-        return Err(Error::TooBig);
+/// Only a regular file, not a link nor a device, and never more than `max` bytes.
+pub fn read_bounded(file: &Path, max: u64) -> Result<Vec<u8>, Error> {
+    // Before opening: opening a pipe can block.
+    if !fs::symlink_metadata(file)?.is_file() {
+        return Err(Error::NotText);
     }
+    let mut bytes = Vec::new();
+    File::open(file)?.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max { Err(Error::TooBig) } else { Ok(bytes) }
+}
+
+fn read_full(file: &Path) -> Result<String, Error> {
     // Strict on purpose: a lossy read would damage the file at the next save.
-    String::from_utf8(fs::read(file)?).map_err(|_| Error::NotText)
+    String::from_utf8(read_bounded(file, MAX_BYTES)?).map_err(|_| Error::NotText)
 }
 
 /// Writes only if the file still contains `expected`, the text last seen by the editor.
@@ -203,6 +226,18 @@ pub fn create_free(folder: &Path, stem: &str, extension: &str, first: usize) -> 
         }
     }
     Err(Error::Io)
+}
+
+/// A folder link that needs no privilege: a junction on Windows.
+#[cfg(test)]
+pub fn link_folder(target: &Path, link: &Path) {
+    #[cfg(windows)]
+    {
+        let command = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output();
+        assert!(command.unwrap().status.success());
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
 }
 
 #[cfg(test)]
@@ -284,6 +319,28 @@ mod tests {
         assert_eq!(read(&root, "//example.invalid/x"), Err(Error::Outside));
         assert_eq!(read(&root, ".gitignore").unwrap(), "x");
         assert_eq!(read(&root, "capitoli/../main.tex").unwrap(), "Perché\r\nsì\r\n");
+    }
+
+    #[test]
+    fn follows_no_link() {
+        let (temp, root) = project();
+        let outside = temp.path().join("altrove");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("a.tex"), "fuori").unwrap();
+        // `temp.path()` as it is: a junction takes no `\\?\` target.
+        link_folder(&outside, &temp.path().join("Articolo perché no").join("link"));
+        assert_eq!(read(&root, "link/a.tex"), Err(Error::Outside));
+        assert_eq!(list(&root, "link"), Err(Error::Outside));
+        assert_eq!(save_copy(&root, "link/a.tex", "x"), Err(Error::Outside));
+        assert!(list(&root, "").unwrap().iter().any(|e| e.name == "link" && !e.folder));
+    }
+
+    #[test]
+    fn reads_only_small_regular_files() {
+        let (_temp, root) = project();
+        assert_eq!(read_bounded(&root.join("capitoli/metodo.tex"), 7).unwrap(), b"Metodo\n");
+        assert_eq!(read_bounded(&root.join("capitoli/metodo.tex"), 6), Err(Error::TooBig));
+        assert_eq!(read_bounded(&root.join("capitoli"), 6), Err(Error::NotText));
     }
 
     #[test]

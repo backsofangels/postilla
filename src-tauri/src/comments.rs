@@ -3,13 +3,13 @@
 
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::io::Write;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::project::{Error, resolve};
+use crate::project::{Error, read_bounded, resolve};
 
 pub const FOLDER: &str = "postille";
 const MAX_BYTES: u64 = 256 * 1024;
@@ -65,14 +65,33 @@ fn is_name(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// Whether the file is a comment the app can show.
+pub fn is_readable(file: &Path) -> bool {
+    let plain = fs::symlink_metadata(file).is_ok_and(|data| data.is_file());
+    plain && read_bounded(file, MAX_BYTES).is_ok_and(|bytes| serde_json::from_slice::<Message>(&bytes).is_ok())
+}
+
+/// The folder of the comments, which may not exist yet. Never a link: it could lead out of the project.
+fn folder(root: &Path) -> Result<PathBuf, Error> {
+    let folder = root.join(FOLDER);
+    match fs::symlink_metadata(&folder) {
+        Ok(data) if !data.is_dir() => Err(Error::Outside),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(folder),
+    }
+}
+
 pub fn list(root: &Path) -> Result<Comments, Error> {
     let mut found = Comments::default();
-    let Ok(files) = fs::read_dir(root.join(FOLDER)) else { return Ok(found) };
+    let Ok(folder) = folder(root) else {
+        found.unread.push(FOLDER.to_owned());
+        return Ok(found);
+    };
+    let Ok(files) = fs::read_dir(folder) else { return Ok(found) };
     for file in files.flatten() {
         let name = file.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_suffix(".json") else { continue };
-        let small = file.metadata().is_ok_and(|data| data.is_file() && data.len() <= MAX_BYTES);
-        let message = small.then(|| fs::read(file.path()).ok()).flatten();
+        let message = read_bounded(&file.path(), MAX_BYTES).ok();
         match message.and_then(|bytes| serde_json::from_slice::<Message>(&bytes).ok()) {
             Some(message) => {
                 let missing = message.place.as_ref().is_some_and(|place| !resolve(root, &place.file).is_ok_and(|file| file.is_file()));
@@ -94,7 +113,7 @@ pub fn add(root: &Path, mut message: Message, author: String) -> Result<(), Erro
         return Err(Error::Missing);
     }
     message.author = author;
-    let folder = root.join(FOLDER);
+    let folder = folder(root)?;
     fs::create_dir_all(&folder)?;
     let random = RandomState::new().build_hasher().finish();
     let mut content = serde_json::to_string_pretty(&message).map_err(|_| Error::Io)?;
@@ -116,13 +135,16 @@ pub fn follow(root: &Path, from: &str, to: &str) -> Result<(), Error> {
         let Some(rest) = place.file.strip_prefix(from).filter(|rest| rest.is_empty() || rest.starts_with('/')) else {
             continue;
         };
-        let path = root.join(FOLDER).join(format!("{id}.json"));
+        let folder = folder(root)?;
+        let path = folder.join(format!("{id}.json"));
         // The whole content, with what a later Postilla may have added.
-        let mut content: Value = serde_json::from_slice(&fs::read(&path)?).map_err(|_| Error::Io)?;
-        content["place"]["file"] = format!("{to}{rest}").into();
+        let mut content: Value = serde_json::from_slice(&read_bounded(&path, MAX_BYTES)?).map_err(|_| Error::Io)?;
+        // A message written as a JSON array reads like the others, but has no named field to change.
+        let Some(file) = content.pointer_mut("/place/file") else { continue };
+        *file = format!("{to}{rest}").into();
         let mut text = serde_json::to_string_pretty(&content).map_err(|_| Error::Io)?;
         text.push('\n');
-        let mut file = tempfile::NamedTempFile::new_in(root.join(FOLDER))?;
+        let mut file = tempfile::NamedTempFile::new_in(&folder)?;
         file.write_all(text.as_bytes())?;
         file.persist(path).map_err(|error| error.error)?;
     }
@@ -186,6 +208,18 @@ mod tests {
     }
 
     #[test]
+    fn keeps_out_of_a_linked_folder() {
+        let (temp, outside) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        fs::write(outside.path().join("a.json"), "{}").unwrap();
+        crate::project::link_folder(outside.path(), &temp.path().join(FOLDER));
+        let root = temp.path().canonicalize().unwrap();
+        assert_eq!(list(&root).unwrap().unread, [FOLDER]);
+        let answer = json!({ "thread": "a", "text": "?", "date": "2026-12-24T10:00:00Z" });
+        assert_eq!(add(&root, message(answer), "A".into()), Err(Error::Outside));
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn comments_follow_a_renamed_folder() {
         let temp = TempDir::new().unwrap();
         for file in ["capitoli/uno.tex", "capitoli2/due.tex"] {
@@ -193,7 +227,18 @@ mod tests {
             add(temp.path(), message(json!({ "place": place, "text": "?", "date": "2026-12-24T10:00:00Z" })), "A".into())
                 .unwrap();
         }
-        follow(temp.path(), "capitoli", "parti").unwrap();
+        // Valid messages, with no field to change.
+        let arrays = [r#"[["capitoli/a.tex","","x",""],null,"?",null,"A","d"]"#, r#"{"place":["capitoli/a.tex","","x",""],"date":"d"}"#];
+        for (index, text) in arrays.iter().enumerate() {
+            fs::write(temp.path().join(FOLDER).join(format!("{index}.json")), text).unwrap();
+        }
+        let root = temp.path().canonicalize().unwrap();
+        follow(&root, "capitoli", "parti").unwrap();
+        for (index, text) in arrays.iter().enumerate() {
+            let file = root.join(FOLDER).join(format!("{index}.json"));
+            assert_eq!(fs::read_to_string(&file).unwrap(), *text);
+            fs::remove_file(file).unwrap();
+        }
         let mut files: Vec<_> =
             list(temp.path()).unwrap().messages.into_iter().map(|m| m.message.place.unwrap().file).collect();
         files.sort();

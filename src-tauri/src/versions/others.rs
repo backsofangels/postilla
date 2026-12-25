@@ -1,18 +1,22 @@
 //! What the others changed since the user last said they had seen it. A private reference, never sent,
 //! keeps the version the user had before the first changes arrived.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
 
 use super::{MAX_TEXT, Repository, check_id, parts, text};
-use crate::comments;
+use crate::comments::{self, FOLDER};
 use crate::project::{Error, relative, resolve};
 
 const SEEN: &str = "refs/postilla/seen";
 // shortcut: what is older or beyond these is not marked, raise them if a real project reaches them.
-const MAX_VERSIONS: &str = "--max-count=1000";
+/// The received versions that carry the user's own email: only so are they told from the user's.
+const RECEIVED: &str = "refs/postilla/received";
+const LIMIT: usize = 1000;
+/// One more, to know when the list is cut.
+const MAX_VERSIONS: &str = "--max-count=1001";
 const MAX_MERGES: usize = 50;
 const MAX_PLACES: usize = 500;
 const MAX_AUTHOR: usize = 100;
@@ -26,6 +30,8 @@ pub struct Others {
     /// Relative to the open folder.
     pub files: Vec<String>,
     pub places: Vec<Place>,
+    /// There are more versions than were looked at.
+    pub more: bool,
 }
 
 /// Lines of the file as it is on disk, from 1, both included.
@@ -42,9 +48,65 @@ struct Commit {
     author: String,
     date: String,
     parents: usize,
+    theirs: bool,
+}
+
+/// Each version's header with its files, from `log -z --name-only` with a header that starts with `/`.
+fn read_log(output: &[u8]) -> (Vec<(String, Vec<String>)>, bool) {
+    let mut versions: Vec<(String, Vec<String>)> = Vec::new();
+    let mut first = false;
+    for part in parts(output) {
+        // No path in Git starts with `/`, so a file name cannot pass for the line about a version.
+        if let Some(header) = part.strip_prefix('/') {
+            if versions.len() == LIMIT {
+                return (versions, true);
+            }
+            versions.push((header.to_owned(), Vec::new()));
+            first = true;
+        } else if let Some((_, files)) = versions.last_mut() {
+            // Git puts one newline after a header: any other is part of the name.
+            let name = if first { part.strip_prefix('\n').unwrap_or(&part) } else { &part };
+            files.push(name.to_owned());
+            first = false;
+        }
+    }
+    (versions, false)
+}
+
+/// Only the comments of the open project: a folder of the same name elsewhere holds the user's text.
+fn is_comment(path: &str) -> bool {
+    let name = path.strip_prefix(FOLDER).and_then(|rest| rest.strip_prefix('/'));
+    name.is_some_and(|name| !name.contains('/') && name.ends_with(".json"))
 }
 
 impl Repository<'_> {
+    fn received(&self) -> Result<HashSet<String>, Error> {
+        let output = self.output(&["cat-file", "blob", RECEIVED], None)?;
+        let ids = if output.status.success() { text(&output.stdout) } else { String::new() };
+        Ok(ids.lines().map(str::to_owned).collect())
+    }
+
+    /// Call after `before..theirs` arrived. Never stops a synchronisation.
+    pub(super) fn keep_received(&self, before: &str, theirs: &str) {
+        let kept = self.setting("user.email").and_then(|me| {
+            let range = format!("{before}..{theirs}");
+            let log = text(&self.run(&["log", "--no-show-signature", "--format=%H %ae", &range])?);
+            let mut ids = self.received()?;
+            let found = ids.len();
+            let own = log.lines().filter_map(|line| line.split_once(' ')).filter(|(_, email)| Some(*email) == me.as_deref());
+            ids.extend(own.map(|(id, _)| id.to_owned()));
+            if ids.len() == found {
+                return Ok(());
+            }
+            let list = ids.into_iter().collect::<Vec<_>>().join("\n");
+            let blob = self.run_with(&["hash-object", "-w", "--no-filters", "--stdin"], Some(list.as_bytes()))?;
+            self.run(&["update-ref", "--no-deref", RECEIVED, text(&blob).trim_end()]).map(drop)
+        });
+        if let Err(error) = kept {
+            eprintln!("changes by others: {error:?}");
+        }
+    }
+
     /// The reference, if it still leads to a version before the current one.
     fn seen(&self) -> Result<Option<String>, Error> {
         // A symbolic one was not written here.
@@ -75,6 +137,7 @@ impl Repository<'_> {
     pub fn others_seen(&self) -> Result<(), Error> {
         if self.prefix.is_some() {
             self.run(&["update-ref", "--no-deref", "-d", SEEN])?;
+            self.run(&["update-ref", "--no-deref", "-d", RECEIVED])?;
         }
         Ok(())
     }
@@ -83,28 +146,30 @@ impl Repository<'_> {
     pub fn others(&self, root: &Path, path: Option<&str>) -> Result<Others, Error> {
         let mut others = Others::default();
         let Some(seen) = self.seen()? else { return Ok(others) };
+        // Also before the author is confirmed: it only says which versions are the user's.
         let me = self.setting("user.email")?;
-        // No path in Git starts with `/`, so a file name cannot pass for the line about a version.
         let format = "--format=/%H%n%ae%n%an%n%aI%n%P";
         let range = format!("{seen}..HEAD");
         let log = ["log", MAX_VERSIONS, "-z", "--no-show-signature", "--no-renames", "--name-only", "--relative", format, &range];
+        let received = self.received()?;
         let mut commits = HashMap::new();
-        let mut theirs = false;
-        for part in parts(&self.run(&log)?) {
-            let part = part.trim_start_matches('\n');
-            if let Some(header) = part.strip_prefix('/') {
-                let mut fields = header.split('\n');
-                let mut field = || fields.next().unwrap_or_default().to_owned();
-                let (id, email, author, date) = (field(), field(), field(), field());
-                let parents = field().split_whitespace().count();
-                theirs = Some(&email) != me.as_ref();
-                commits.insert(id, Commit { email, author: short(&author), date, parents });
-            } else if theirs && !part.is_empty() && !comments::is_message(part) {
-                others.files.push(part.to_owned());
+        let (versions, more) = read_log(&self.run(&log)?);
+        others.more = more;
+        for (header, files) in versions {
+            let mut fields = header.split('\n');
+            let mut field = || fields.next().unwrap_or_default().to_owned();
+            let (id, email, author, date) = (field(), field(), field(), field());
+            let parents = field().split_whitespace().count();
+            let theirs = Some(&email) != me.as_ref() || received.contains(&id);
+            if theirs {
+                others.files.extend(files);
             }
+            commits.insert(id, Commit { email, author: short(&author), date, parents, theirs });
         }
         others.files.sort();
         others.files.dedup();
+        // Anything else under that name, also a deleted one, is a change to show.
+        others.files.retain(|path| !(is_comment(path) && comments::is_readable(&root.join(path))));
         if let Some(path) = path {
             let path = relative(root, &resolve(root, path)?)?;
             // A file that is in no version yet has nothing of anyone else.
@@ -114,7 +179,7 @@ impl Repository<'_> {
                 && root.join(&path).metadata().is_ok_and(|data| data.len() <= MAX_TEXT);
             if small {
                 // The list of files stands also when Git cannot say which lines.
-                others.places = self.places(&seen, &path, me.as_deref(), &commits).unwrap_or_else(|error| {
+                others.places = self.places(&seen, &path, me.as_deref(), &received, &commits).unwrap_or_else(|error| {
                     eprintln!("changes by others: {error:?}");
                     Vec::new()
                 });
@@ -128,6 +193,7 @@ impl Repository<'_> {
         seen: &str,
         path: &str,
         me: Option<&str>,
+        received: &HashSet<String>,
         commits: &HashMap<String, Commit>,
     ) -> Result<Vec<Place>, Error> {
         // With no version to start from, only one to stop at, Git blames the file on disk.
@@ -153,17 +219,16 @@ impl Repository<'_> {
             let Some((id, from, count)) = group.take() else { continue };
             // Not found: older than what was seen, or not in a version yet.
             let Some(commit) = commits.get(&id) else { continue };
-            let who = if Some(commit.email.as_str()) != me {
-                Some((commit.author.clone(), commit.date.clone()))
-            } else if commit.parents == 2 {
+            let own = || commit.theirs.then(|| (commit.author.clone(), commit.date.clone()));
+            let who = if Some(commit.email.as_str()) == me && commit.parents == 2 {
                 // The user's own union of two texts: both changed here.
                 if !merged.contains_key(&id) && merged.len() < MAX_MERGES {
-                    let other = self.other_side(&id, path, me)?;
+                    let other = self.other_side(&id, path, me, received)?;
                     merged.insert(id.clone(), other);
                 }
-                merged.get(&id).cloned().flatten()
+                merged.get(&id).cloned().flatten().or_else(own)
             } else {
-                None
+                own()
             };
             if let Some((author, date)) = who {
                 places.push(Place { from, to: from + count.saturating_sub(1), author, date });
@@ -177,14 +242,20 @@ impl Repository<'_> {
     }
 
     /// Who else last changed the file on the side that a merge brought in, and when.
-    fn other_side(&self, merge: &str, path: &str, me: Option<&str>) -> Result<Option<(String, String)>, Error> {
+    fn other_side(
+        &self,
+        merge: &str,
+        path: &str,
+        me: Option<&str>,
+        received: &HashSet<String>,
+    ) -> Result<Option<(String, String)>, Error> {
         let range = format!("{merge}^1..{merge}^2");
-        let args = ["log", MAX_VERSIONS, "-z", "--no-show-signature", "--format=%ae%n%an%n%aI", &range, "--", path];
+        let args = ["log", MAX_VERSIONS, "-z", "--no-show-signature", "--format=%H%n%ae%n%an%n%aI", &range, "--", path];
         Ok(parts(&self.run(&args)?).iter().find_map(|version| {
             let mut fields = version.split('\n');
-            let email = fields.next()?;
+            let (id, email) = (fields.next()?, fields.next()?);
             let found = (short(fields.next()?), fields.next()?.to_owned());
-            (Some(email) != me).then_some(found)
+            (Some(email) != me || received.contains(id)).then_some(found)
         }))
     }
 }
@@ -229,7 +300,7 @@ mod tests {
     fn marks_what_the_colleague_changed_and_adds_up_until_seen() {
         let (anna, marco) = both();
         change(&anna, "Primo.", "Primo di Anna.");
-        anna.write("postille/uno.json", "{}\n");
+        anna.write("postille/uno.json", "{\"date\": \"2026-01-01\"}\n");
         sync(&anna);
         sync(&marco);
         assert_eq!(marks(&marco), [(1, 1, "anna".to_owned())]);
@@ -275,6 +346,28 @@ mod tests {
         let blamed = marco.git(&["blame", "--porcelain", "-L", "5,5", "--", "main.tex"]);
         assert!(blamed.starts_with(head(&marco).trim_end()), "{blamed}");
         assert_eq!(marks(&marco), [(5, 5, "anna".to_owned())]);
+    }
+
+    #[test]
+    fn a_colleague_cannot_hide_a_change() {
+        let (anna, marco) = both();
+        change(&anna, "Primo.", "Primo di Anna.");
+        anna.write("capitoli/postille/testo.json", "{}\n");
+        anna.raw(&["add", "-A"]);
+        anna.raw(&["-c", "user.email=marco@example.org", "commit", "-q", "-m", "x"]);
+        anna.raw(&["push", "-q", "origin", "main"]);
+        sync(&marco);
+        assert_eq!(others(&marco).files, ["capitoli/postille/testo.json", "main.tex"]);
+        assert_eq!(marks(&marco).len(), 1);
+    }
+
+    #[test]
+    fn says_when_the_list_is_cut_and_keeps_names_whole() {
+        let (versions, more) = read_log(b"/a\0\n\n/b\0\n/c\0/d\0");
+        assert_eq!(versions[0].1, ["\n/b", "\n/c"]);
+        assert_eq!((versions.len(), more), (2, false));
+        assert!(!read_log(&b"/a\0".repeat(LIMIT)).1);
+        assert!(read_log(&b"/a\0".repeat(LIMIT + 1)).1);
     }
 
     #[test]

@@ -68,7 +68,7 @@ test("drops the answer of a project that is gone, and waits for the text to be s
     return { files: ["old.tex"], places: [] };
   });
   await others.refresh();
-  expect(listed.mock.calls).toEqual([[[]]]);
+  expect(listed.mock.calls).toEqual([[[], false]]);
   file.clean = false;
   vi.mocked(invoke).mockClear();
   await others.refresh();
@@ -105,5 +105,5 @@ test("keeps one call in flight, and drops an answer that is already old", async 
   calls[2].resolve({ files: ["new.tex"], places: [] });
   await done;
   expect(calls).toHaveLength(3);
-  expect(listed.mock.calls).toEqual([[[]], [["new.tex"]]]);
+  expect(listed.mock.calls).toEqual([[[], false], [["new.tex"], false]]);
 });

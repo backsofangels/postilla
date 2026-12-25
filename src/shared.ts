@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Key, t } from "./i18n";
+import { type Key, language, t } from "./i18n";
 import { $, busy } from "./window";
 
 interface Found {
@@ -108,7 +108,7 @@ export class Shared {
           $("shared-running").hidden = false;
           $("shared-stop").focus();
           $("shared-status").textContent = t("shared.running", { place: this.#place });
-          const name = await invoke<string>("open_shared", { address, name: this.#name.value.trim() });
+          const name = await invoke<string>("open_shared", { address, name: this.#name.value.trim(), language });
           this.project.opened(name);
           opened = true;
         });
@@ -171,8 +171,12 @@ export function problemOf(error: unknown, address: string): [Key, string] {
     case "io":
     case "in_use":
     case "missing":
-    case "unsafe_settings":
       return ["shared.notWritten", "shared-choose"];
+    // Of the downloaded project, or of a history around the chosen folder.
+    case "unsafe_settings":
+      return ["shared.unsafe", "shared-choose"];
+    case "old_git":
+      return ["shared.oldGit", "shared-close"];
     case "no_git":
       return ["shared.noGit", "shared-close"];
     case "stopped":

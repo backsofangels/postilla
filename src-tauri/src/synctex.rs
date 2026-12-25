@@ -11,6 +11,8 @@ const SP_PER_POINT: f64 = 65781.76;
 const MAX_OPEN_BOXES: usize = 10_000;
 /// Far more than a real document reads. Each one can cost a look at the disk.
 const MAX_INPUTS: usize = 10_000;
+/// Far more records than one source line gives.
+const MAX_HITS: usize = 10_000;
 /// A click farther than this from any line of text, in points, is on a blank area.
 const MAX_GAP: f64 = 20.0;
 
@@ -215,7 +217,7 @@ pub fn find(data: impl BufRead, is_file: impl Fn(&str) -> bool, wanted: usize) -
                 best = key;
                 hits.clear();
             }
-            if key == best {
+            if key == best && hits.len() < MAX_HITS {
                 hits.push(record);
             }
         }

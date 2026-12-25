@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use flate2::read::GzDecoder;
 use serde::Serialize;
 
-use crate::project::{Error, relative, resolve, walk};
+use crate::project::{Error, MAX_BYTES, read_bounded, relative, resolve, walk};
 use crate::synctex::{self, Place};
 use crate::tools::{Runner, plain, program, search_path};
 
@@ -30,6 +30,8 @@ const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 /// shortcut: a project can hold a `.synctex.gz` that unpacks without end, so only this much
 /// is read. Raise it if a real document ever has more SyncTeX data.
 const MAX_SYNCTEX_BYTES: u64 = 256 * 1024 * 1024;
+/// The same, for the compressed file.
+const MAX_SYNCTEX_FILE: u64 = 64 * 1024 * 1024;
 
 /// Whether LuaLaTeX was turned on for this computer. Its file is in the config folder of the app.
 /// Missing or unreadable means off.
@@ -53,8 +55,8 @@ pub fn allow_lualatex(config: &Path, allow: bool) -> Result<(), Error> {
 /// What the user allows. The web side cannot say either of them.
 #[derive(Clone, Copy)]
 pub struct Allowed<'a> {
-    /// The open project may run code.
-    pub project: bool,
+    /// Whether the open project may run code, asked when the run starts.
+    pub project: &'a dyn Fn() -> bool,
     /// The config folder of the app: whether LuaLaTeX is on is read there when the run starts.
     pub config: &'a Path,
 }
@@ -93,7 +95,8 @@ fn child_path(bin: &Path, folders: &[PathBuf], root: &Path) -> Vec<PathBuf> {
 
 fn source(file: &Path) -> String {
     // Lossy is fine here: this text is only searched, never written back.
-    let text = String::from_utf8_lossy(&fs::read(file).unwrap_or_default()).into_owned();
+    // A project is read before it is trusted: a huge file counts as empty.
+    let text = String::from_utf8_lossy(&read_bounded(file, MAX_BYTES).unwrap_or_default()).into_owned();
     // A BOM would hide what is on the first line.
     text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text)
 }
@@ -138,8 +141,9 @@ fn declared_main(root: &Path, current: &Path) -> Option<PathBuf> {
     if !Path::new(&value).components().all(relative) {
         return None;
     }
-    let main = current.parent()?.join(value).canonicalize().ok()?;
-    (main.starts_with(root) && is_main(&main)).then_some(main)
+    let folder = current.parent()?.strip_prefix(root).ok()?;
+    let main = resolve(root, folder.join(value).to_str()?).ok()?;
+    is_main(&main).then_some(main)
 }
 
 /// The document to compile while the user edits `path`: the one the file names, or that file if it
@@ -224,7 +228,8 @@ fn modified(file: &Path) -> Option<SystemTime> {
 fn bibliography_key(job: &Job, biber: bool) -> String {
     let mut parts = Vec::new();
     if biber {
-        parts.push(source(&job.out.join(OUTPUT).with_added_extension("bcf")));
+        // Written by LaTeX itself: whole, or a change past a limit would be missed.
+        parts.push(format!("{:x}", hash(fs::read(job.out.join(OUTPUT).with_added_extension("bcf")).unwrap_or_default())));
     } else {
         walk(&job.out, &mut |file| {
             if file.extension().is_some_and(|e| e == "aux") {
@@ -303,24 +308,14 @@ impl Shown {
     }
 }
 
-/// Whether both paths start from the same drive or server.
-fn same_drive(a: &Path, b: &Path) -> bool {
-    let drive = |path: &Path| match path.components().next() {
-        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
-        _ => None,
-    };
-    drive(a) == drive(b)
-}
-
 /// The project file that SyncTeX data calls `name`, if there is one.
 fn synctex_file(root: &Path, folder: &Path, name: &str) -> Option<PathBuf> {
-    let full = folder.join(name);
-    // Before the disk is touched: Windows contacts the server of a network path just to look at it.
-    if name.is_empty() || !same_drive(&full, folder) {
+    if name.is_empty() {
         return None;
     }
-    let found = full.canonicalize().ok()?;
-    let file = resolve(root, &relative(root, &found).ok()?).ok()?;
+    // By its words only, so that a network name is never looked at: `resolve` does the rest.
+    let full = plain(&folder.join(name));
+    let file = resolve(root, full.strip_prefix(plain(root)).ok()?.to_str()?).ok()?;
     file.is_file().then_some(file)
 }
 
@@ -368,9 +363,11 @@ impl Compiler {
         let requested = requested_program(&source(&main));
         // LuaLaTeX lets a document run code. Compiling a project runs what it says, so before the
         // yes of the user nothing starts.
-        // Read after `start`: turning it off removes the setting and then stops, so one of the two is seen.
+        // Read after `start`, as the permission of the project: whoever takes one away does it and then stops,
+        // so one of the two is seen.
         let lualatex_off = requested == "lualatex" && !lualatex_allowed(allowed.config);
-        if lualatex_off || !allowed.project {
+        let trusted = (allowed.project)();
+        if lualatex_off || !trusted {
             return Ok(Outcome {
                 main: relative(root, &main)?,
                 ok: false,
@@ -411,7 +408,7 @@ impl Compiler {
         let (pdf, folder, main) = self.pdf.lock().unwrap().clone().ok_or(Error::Missing)?;
         let bytes = fs::read(&pdf)?;
         // Without SyncTeX data the PDF is shown all the same.
-        let synctex = fs::read(pdf.with_extension("synctex.gz")).unwrap_or_default();
+        let synctex = read_bounded(&pdf.with_extension("synctex.gz"), MAX_SYNCTEX_FILE).unwrap_or_default();
         *self.shown.lock().unwrap() = Shown { folder, synctex, main, pdf: bytes.clone() };
         Ok(bytes)
     }
@@ -473,11 +470,9 @@ impl Compiler {
             let mut command = Command::new(program(bin, latex));
             // Lets MiKTeX fetch missing packages by itself.
             command.arg("--enable-installer");
-            // Always said, so no setting of the computer lets a document start any program.
-            // XeTeX needs none: its driver converts the EPS figures.
-            command.arg(if latex == "xelatex" { "--disable-write18" } else { "--restrict-write18" });
-            // EPS figures need only this one.
-            command.env("MIKTEX_CORE_ALLOWEDSHELLCOMMANDS", "miktex-epstopdf");
+            // Always said, so no setting of the computer lets a document start a program. That also keeps
+            // EPS figures from being converted: the Ghostscript of MiKTeX is vulnerable.
+            command.arg("--disable-write18");
             command.args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]);
             // XeTeX would start the PDF driver by itself, see `run_driver`.
             if latex == "xelatex" {
@@ -491,24 +486,18 @@ impl Compiler {
             };
             let written = |extension| modified(&file(extension)).is_some_and(|time| time >= started);
             if latex == "xelatex" && written("xdv") {
-                let quote = if cfg!(windows) { '"' } else { '\'' };
-                // MiKTeX brings Ghostscript on Windows; elsewhere it uses the one of the system.
-                let ghostscript = if cfg!(windows) {
-                    program(bin, "mgs")
-                } else {
-                    let found = env::split_paths(&job.path).map(|folder| program(&folder, "gs")).find(|p| p.is_file());
-                    found.unwrap_or_else(|| program(bin, "gs"))
-                };
-                // Between single quotes, a name with one of them would end up read as a command.
-                let template = driver_template(&ghostscript, quote)
-                    .filter(|_| quote == '"' || !quoted_postscript(job.root, false));
-                let Some(template) = template else {
-                    let why = "! Postilla: rename the PostScript figures and folders that have a ' in their name.";
-                    return Ok((false, None, why.to_owned()));
-                };
-                match self.run_driver(job, &template) {
+                match self.run_driver(job) {
                     Err(Error::Missing) => return Ok((false, Some("xdvipdfmx"), String::new())),
-                    result => ok &= result?,
+                    Ok(Some(said)) => {
+                        // The first text is matched by `src/problems.ts`.
+                        let why = if about_postscript(&said) {
+                            "\n! Postilla: EPS/PS figures are not converted"
+                        } else {
+                            "\n! Postilla: the PDF was not written"
+                        };
+                        return Ok((false, None, read_log(&file("log")) + why));
+                    }
+                    result => _ = result?,
                 }
             }
             if !ok {
@@ -549,14 +538,10 @@ impl Compiler {
         Ok((ok, missing_tool, read_log(&file("log")) + "\n" + &read_log(&file("blg"))))
     }
 
-    /// Turns what XeTeX wrote into the PDF, with the converter chosen by Postilla and by its full path.
-    fn run_driver(&self, job: &Job, template: &str) -> Result<bool, Error> {
-        let mut command = Command::new(program(&job.bin, "xdvipdfmx"));
-        command.arg("--miktex-enable-installer");
-        command.args(["-q", "-E", "-D", template]);
-        command.arg("-o").arg(job.out.join(OUTPUT).with_added_extension("pdf"));
-        command.arg(job.out.join(OUTPUT).with_added_extension("xdv")).current_dir(&job.folder);
-        Ok(self.run(&mut command, job)?.status.success())
+    /// `None` when the PDF was written, else what the converter said.
+    fn run_driver(&self, job: &Job) -> Result<Option<String>, Error> {
+        let output = self.process.run(driver(job).arg("-q"))?;
+        Ok((!output.status.success()).then(|| String::from_utf8_lossy(&output.stderr).into_owned()))
     }
 
     /// Runs in the build folder, but also looks for files in the project. A failure shows in its log.
@@ -584,33 +569,26 @@ impl Compiler {
     }
 }
 
-/// How the driver turns a PostScript figure into PDF: it puts the files in place of `%o` and `%i`.
-/// `None` if the path of Ghostscript cannot be written between these quotes.
-fn driver_template(ghostscript: &Path, quote: char) -> Option<String> {
-    let path = ghostscript.to_str().filter(|path| !path.contains(quote))?.replace('%', "%%");
-    Some(format!(
-        "{quote}{path}{quote} -q -dSAFER -dNOPAUSE -dBATCH -dEPSCrop -sPAPERSIZE=a0 -sDEVICE=pdfwrite \
-         -dCompatibilityLevel=%v -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode \
-         -dAutoFilterColorImages=false -dColorImageFilter=/FlateEncode -dAutoRotatePages=/None \
-         -sOutputFile={quote}%o{quote} {quote}%i{quote} -c quit"
-    ))
+/// Turns what XeTeX wrote into the PDF, with the converter chosen by Postilla and by its full path.
+fn driver(job: &Job) -> Command {
+    let mut command = Command::new(program(&job.bin, "xdvipdfmx"));
+    command.arg("--miktex-enable-installer");
+    // The command that would turn PostScript into PDF does not exist, and it is said here so that
+    // no configuration file can choose another one.
+    command.args(["-E", "-D", "\"/postilla-disabled/ghostscript\""]);
+    command.arg("-o").arg(job.out.join(OUTPUT).with_added_extension("pdf"));
+    command.arg(job.out.join(OUTPUT).with_added_extension("xdv")).current_dir(&job.folder);
+    // Also no search path, should something start Ghostscript by name.
+    prepare(&mut command).env("PATH", "/postilla-disabled");
+    command
 }
 
-/// Whether a PostScript file below `folder` has a `'` in its path. Links that could hide one count.
-fn quoted_postscript(folder: &Path, quoted: bool) -> bool {
-    fs::read_dir(folder).into_iter().flatten().flatten().any(|item| {
-        let quoted = quoted || item.file_name().to_string_lossy().contains('\'');
-        let Ok(kind) = item.file_type() else { return false };
-        if kind.is_dir() {
-            return quoted_postscript(&item.path(), quoted);
-        }
-        if kind.is_symlink() && item.path().is_dir() {
-            return true;
-        }
-        let mut start = [0; 4];
-        let read = quoted && File::open(item.path()).and_then(|mut file| file.read_exact(&mut start)).is_ok();
-        // Text, or the Windows form with a preview.
-        read && (start.starts_with(b"%!") || start == [0xc5, 0xd0, 0xd3, 0xc6])
+/// Whether the converter stopped at a figure or a command that needs Ghostscript.
+fn about_postscript(said: &str) -> bool {
+    said.lines().any(|line| {
+        let line = line.to_ascii_lowercase();
+        line.contains("pstricks")
+            || line.contains("image inclusion failed") && (line.contains(".eps\"") || line.contains(".ps\""))
     })
 }
 
@@ -735,8 +713,16 @@ mod tests {
         assert_eq!(main("solo.tex"), "solo.tex");
     }
 
+    fn yes() -> bool {
+        true
+    }
+
+    fn no() -> bool {
+        false
+    }
+
     fn allowed(project: bool, config: &Path) -> Allowed<'_> {
-        Allowed { project, config }
+        Allowed { project: if project { &yes } else { &no }, config }
     }
 
     fn lualatex_on() -> TempDir {
@@ -818,29 +804,82 @@ mod tests {
         }
     }
 
-    const EPS: &str = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n0 0 moveto 10 10 lineto stroke\n%%EOF\n";
-
     #[test]
-    #[ignore = "needs MiKTeX"]
-    fn pdflatex_converts_eps() {
-        let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\\includegraphics{fig.eps}x\\end{document}\n";
-        let (temp, root) = project(&[("main.tex", text), ("fig.eps", EPS)]);
-        let job = job(&root, &temp.path().join("out"));
-        let (ok, missing, log) = Compiler::default().run_latex(&job, "pdflatex").unwrap();
-        assert!(ok && missing.is_none(), "{log}");
+    fn a_queued_run_reads_the_permission_when_its_turn_comes() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let tools = ["miktex", "initexmf", "pdflatex"].map(|n| format!("bin/{n}{EXE_SUFFIX}"));
+        let programs: Vec<_> = tools.iter().map(|name| (name.as_str(), "")).collect();
+        let (temp, installed) = project(&programs);
+        let (_temp, root) = project(&[("main.tex", DOCUMENT)]);
+        let (compiler, folders) = (Compiler::default(), [installed.join("bin")]);
+        let (trusted, asked) = (AtomicBool::new(true), AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            let turn = compiler.turn.lock().unwrap();
+            let run = scope.spawn(|| {
+                let project = || {
+                    asked.store(true, SeqCst);
+                    trusted.load(SeqCst)
+                };
+                let allowed = Allowed { project: &project, config: temp.path() };
+                compiler.compile_with(&folders, &root, "main.tex", "", allowed, &temp.path().join("cache")).unwrap()
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!asked.load(SeqCst));
+            trusted.store(false, SeqCst);
+            drop(turn);
+            assert!(run.join().unwrap().needs_permission);
+        });
     }
 
     #[test]
-    fn quotes_the_converter_and_refuses_names_that_break_out() {
-        let template = driver_template(Path::new("/tex 100%/rungs"), '\'').unwrap();
-        assert!(template.starts_with("'/tex 100%%/rungs' ") && template.contains("-sOutputFile='%o' '%i' "), "{template}");
-        assert!(driver_template(Path::new("/l'uno/rungs"), '\'').is_none());
-        assert!(driver_template(Path::new("/l'uno/mgs"), '"').is_some());
-        let (_temp, root) = project(&[("dell'anno.png", "x"), ("note d'uso.tex", "%"), ("a.eps", EPS)]);
-        assert!(!quoted_postscript(&root, false));
-        fs::create_dir(root.join(".l'uno")).unwrap();
-        fs::write(root.join(".l'uno/fig"), EPS).unwrap();
-        assert!(quoted_postscript(&root, false));
+    fn tells_a_postscript_failure_from_the_others() {
+        assert!(about_postscript("xdvipdfmx:fatal: Image inclusion failed for \"Fig.EPS\" (page=1)."));
+        assert!(!about_postscript("xdvipdfmx:fatal: Image inclusion failed for \"a.png\" (page=1)."));
+        assert!(!about_postscript("xdvipdfmx:fatal: Unable to open \"steps.pdf\"."));
+    }
+
+    const EPS: &str = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n0 0 moveto 10 10 lineto stroke\n%%EOF\n";
+
+    /// No engine may start Ghostscript.
+    #[test]
+    #[ignore = "needs MiKTeX with XeLaTeX and LuaLaTeX"]
+    fn never_converts_postscript() {
+        let figure = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\\includegraphics{fig.eps}x\\end{document}\n";
+        let cases = ["pdflatex", "lualatex", "xelatex"].map(|latex| (latex, figure));
+        for (latex, text) in cases {
+            // Stands for a Ghostscript launcher planted in the project.
+            let fake = "@echo off\r\necho x> started\r\n";
+            let (temp, root) = project(&[("main.tex", text), ("fig.eps", EPS), ("rungs.bat", fake)]);
+            let job = job(&root, &temp.path().join("out"));
+            let (ok, missing, log) = Compiler::default().run_latex(&job, latex).unwrap();
+            assert_eq!((ok, missing), (false, None), "{latex} {log}");
+            assert!(!job.out.join("fig-eps-converted-to.pdf").exists(), "{latex}");
+            assert!(!root.join("fig-eps-converted-to.pdf").exists() && !root.join("started").exists(), "{latex}");
+            if latex != "xelatex" {
+                continue;
+            }
+            assert!(log.contains("Postilla: EPS/PS figures are not converted"), "{log}");
+            // A configuration brought by the project must not choose the command either.
+            for name in ["dvipdfmx.cfg", "dvipdfmx.win.cfg"] {
+                fs::write(root.join(name), "D \"postilla-cfg %i %o\"\n").unwrap();
+            }
+            let started = |command: &mut Command| {
+                let said = String::from_utf8_lossy(&command.arg("-v").output().unwrap().stderr).into_owned();
+                said.lines().filter(|line| line.contains("via command")).map(str::to_owned).collect::<Vec<_>>()
+            };
+            // `-v` says every command before it is started.
+            let commands = started(&mut driver(&job));
+            assert!(!commands.is_empty() && commands.iter().all(|c| c.contains("-->\"/postilla-disabled/")), "{commands:?}");
+            // Without the protections the same document does reach Ghostscript.
+            let mut open = Command::new(program(&job.bin, "xdvipdfmx"));
+            open.arg("-o").arg(job.out.join("open.pdf")).arg(job.out.join(OUTPUT).with_added_extension("xdv"));
+            fs::remove_file(root.join("dvipdfmx.cfg")).unwrap();
+            fs::remove_file(root.join("dvipdfmx.win.cfg")).unwrap();
+            let commands = started(open.current_dir(&root));
+            // Only a failed command is said: the figure shows it ran by being converted.
+            let converted = job.out.join("open.pdf").is_file();
+            assert!(converted || commands.iter().any(|c| c.contains("mgs")), "{commands:?}");
+        }
     }
 
     fn builds_and_finds_lines(latex: &'static str) {
@@ -1039,7 +1078,7 @@ mod tests {
         let (_temp, root) = project(&[("main.tex", DOCUMENT), ("out/a.pdf", "uno")]);
         let compiler = Compiler::default();
         assert_eq!(compiler.find_in_pdf(&root, "main.tex", 1), Ok(None));
-        assert_eq!(compiler.find_in_pdf(&root, "../fuori.tex", 1), Err(Error::Missing));
+        assert_eq!(compiler.find_in_pdf(&root, "../fuori.tex", 1), Err(Error::Outside));
         *compiler.pdf.lock().unwrap() = Some((root.join("out/a.pdf"), plain(&root), "main.tex".into()));
         // No SyncTeX file, then an empty one and a cut one: the PDF is shown all the same.
         for data in [None, Some(&b""[..]), Some(&b"\x1f\x8b\x08\x00"[..])] {
@@ -1115,14 +1154,6 @@ mod tests {
             "",
         ] {
             assert_eq!(find(name), None, "{name}");
-        }
-        // Nothing alone would not say that the server was never asked.
-        if cfg!(windows) {
-            let folder = plain(&root);
-            for path in [server, "//postilla.invalid/share/uno.tex"] {
-                assert!(!same_drive(&folder.join(path), &folder), "{path}");
-            }
-            assert!(same_drive(&absolute, &folder));
         }
         // The PDF on screen is still the one of the project that was open before.
         show(&compiler, &root, "capitoli/uno.tex");

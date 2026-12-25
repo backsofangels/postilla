@@ -15,6 +15,8 @@ export interface Problem {
 }
 
 const RULES: [RegExp, Key][] = [
+  [/File [`'].+?-eps-converted-to\.pdf' not found/, "tex.eps"],
+  [/^LaTeX Error: Unknown graphics extension: \.e?ps\b/i, "tex.eps"],
   [/^LaTeX Error: File [`'](.+?\.(?:sty|cls))' not found/, "tex.packageMissing"],
   [/^LaTeX Error: File [`'](.+?)' not found/, "tex.fileMissing"],
   [/^Undefined control sequence/, "tex.undefinedCommand"],
@@ -93,8 +95,21 @@ export function findProblems(log: string): Problem[] {
     add({ key, name, file, line: at, original, notice: false }, `${file}:${line}`);
   });
 
+  const stopped = problems.length > 0;
+  // Said by Postilla itself, without a file and a line.
+  const eps = lines.find((l) => l.includes("Postilla: EPS/PS figures are not converted"));
+  if (eps && !problems.some(({ key }) => key === "tex.eps")) {
+    add({ key: "tex.eps", name: "", file: "", line: 0, original: eps.replace(/^!\s*/, ""), notice: false }, "eps");
+  }
+  // XeLaTeX needs Ghostscript to draw them, which is off, and the PDF comes out all the same.
+  const pstricks =
+    lines.some((l) => l.startsWith("This is XeTeX")) &&
+    lines.find((l) => /^Package: pstricks |[\/\\]pstricks\.(?:sty|tex)\b/.test(l));
+  if (pstricks) {
+    add({ key: "tex.pstricks", name: "", file: "", line: 0, original: pstricks, notice: true }, "pstricks");
+  }
   // An error stops the work before the bibliography, so every citation would look missing.
-  if (problems.length) return problems;
+  if (stopped) return problems;
   for (const text of lines) {
     const missing = /^I couldn't open (?:database|style) file (.+)$|^ERROR - Cannot find '(.+)'!/.exec(text);
     if (missing) {

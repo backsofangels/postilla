@@ -377,6 +377,7 @@ nav button[data-comments]::after {
   border-radius: 9px;
 }
 
+#comments-names,
 #comments-unread:not(:empty) {
   margin-top: 12px;
   color: var(--muted);
@@ -1234,6 +1235,7 @@ label[for="theme-start"] {
 }
 
 #others-files:not(:empty) {
+  white-space: pre-line;
   margin-top: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;

@@ -35,6 +35,13 @@ export async function busy(dialog: HTMLDialogElement, work: () => Promise<void>,
   }
 }
 
+const HIDDEN = /(?![\t\n\r])(?!(?<=\p{Extended_Pictographic})\uFE0F)(?!(?<=[\p{Extended_Pictographic}\uFE0F])\u200D(?=\p{Extended_Pictographic}))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** Invisible and direction characters written as their code, so that they cannot change what is read. */
+export function visible(text: string): string {
+  return text.replace(HIDDEN, (sign) => `[U+${sign.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+}
+
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
   const created = document.createElement(tag);
   created.textContent = text;

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type Anchor, anchorAt, locate, type Position } from "./anchor";
 import { withAuthor } from "./author";
 import { language, t } from "./i18n";
-import { element } from "./window";
+import { element, visible } from "./window";
 
 interface Message {
   id: string;
@@ -47,6 +47,12 @@ interface Project {
 }
 
 const GAP = 8;
+/** Beyond these a file full of crafted comments would freeze the window. */
+const MAX_THREADS = 200;
+const MAX_ANSWERS = 100;
+/** Time to find all the comments of a file again: crafted ones must not freeze the window. */
+// shortcut: comments beyond it show as lost until the file is reopened; move to a worker if real files get there.
+const SEARCH_MS = 1000;
 const dates = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
 
 const setThreads = StateEffect.define<Thread[]>();
@@ -54,12 +60,13 @@ const setDraft = StateEffect.define<{ from: number; to: number } | undefined>();
 
 function place(threads: Thread[], doc: Text, known: Placed[]): Placed[] {
   let text: string | undefined;
+  const until = performance.now() + SEARCH_MS;
   return threads.map((thread) => {
     // While the file is open the words are followed as they change: better than looking for them again.
     const before = known.find((other) => other.thread.first.id === thread.first.id);
     if (before) return { thread, position: before.position };
     text ??= doc.sliceString(0, undefined, "\n");
-    return { thread, position: thread.first.missing ? undefined : locate(text, thread.first.place) };
+    return { thread, position: thread.first.missing ? undefined : locate(text, thread.first.place, until) };
   });
 }
 
@@ -141,9 +148,15 @@ export class Comments {
 
   /** Also the comments whose file is gone: otherwise nobody would see them again. */
   #of(path: string) {
-    return this.#threads.filter(
+    return this.#all(path).slice(0, MAX_THREADS);
+  }
+
+  /** Open ones first, so that the limit leaves out the resolved ones before. */
+  #all(path: string) {
+    const all = this.#threads.filter(
       ({ first, resolved }) => (first.place.file === path || first.missing) && (!resolved || this.#showResolved),
     );
+    return all.sort((a, b) => Number(a.resolved) - Number(b.resolved));
   }
 
   #show() {
@@ -208,10 +221,17 @@ export class Comments {
         const { placed, draft } = view.state.field(field);
         const wanted: [string, string, () => HTMLElement][] = placed.map(({ thread, position }) => [
           thread.first.id,
-          JSON.stringify([thread, position?.found]),
+          // Only what is drawn: this runs at every key.
+          JSON.stringify([thread.first, thread.answers.slice(-MAX_ANSWERS), thread.answers.length, thread.resolved, position?.found]),
           () => comments.#card(thread, position),
         ]);
         if (draft) wanted.push(["new", "new", () => comments.#newCard(view, path, field)]);
+        const hidden = comments.#all(path).length - MAX_THREADS;
+        if (hidden > 0) wanted.push(["more", `more ${hidden}`, () => {
+          const card = element("article", "", "note");
+          card.append(leftOut(hidden));
+          return card;
+        }]);
         for (const [id, { dom }] of cards) {
           if (wanted.some(([other]) => other === id)) continue;
           dom.remove();
@@ -244,6 +264,8 @@ export class Comments {
             };
             const items = placed.map(({ thread, position }) => ({ id: thread.first.id, from: position?.from }));
             if (draft) items.push({ id: "new", from: draft.from });
+            // Without words to go beside, it goes at the top.
+            if (cards.has("more")) items.push({ id: "more", from: undefined });
             return items
               .map(({ id, from }) => ({ card: cards.get(id)?.dom, at: heightAt(from), order: from ?? -1 }))
               .sort((a, b) => a.order - b.order)
@@ -284,18 +306,20 @@ export class Comments {
   #card(thread: Thread, position: Position | undefined) {
     const { first, answers, resolved } = thread;
     const card = element("article", "", "note");
-    if (first.missing) card.append(element("p", t("comments.fileGone", { file: first.place.file }), "aside"));
+    if (first.missing) card.append(element("p", t("comments.fileGone", { file: visible(first.place.file) }), "aside"));
     else if (!position?.found) card.append(element("p", t(position ? "comments.changed" : "comments.lost"), "aside"));
-    if (!position?.found) card.append(element("q", first.place.quote));
-    for (const message of [first, ...answers]) {
+    if (!position?.found) card.append(element("q", visible(first.place.quote)));
+    const older = answers.length - MAX_ANSWERS;
+    for (const message of [first, ...answers.slice(-MAX_ANSWERS)]) {
       if (message.text) card.append(entry(message));
+      if (message === first && older > 0) card.append(leftOut(older));
     }
     const send = (values: object) => this.#send({ thread: first.id, ...values }, first.id);
     if (resolved) {
       card.append(action(t("comments.reopen"), () => send({ resolved: false })));
       return card;
     }
-    const field = this.#field(first.id, t("comments.answer", { who: first.author }));
+    const field = this.#field(first.id, t("comments.answer", { who: visible(first.author) }));
     const buttons = element("div", "", "choice");
     const answer = action(t("comments.send"), async () => {
       if (!field.value.trim()) return field.focus();
@@ -367,6 +391,10 @@ export class Comments {
   }
 }
 
+function leftOut(n: number) {
+  return element("p", t("comments.leftOut", { n: String(n) }), "aside");
+}
+
 export function threadsOf(messages: Message[]): Thread[] {
   const threads = new Map<string, Thread>();
   for (const message of messages) {
@@ -387,8 +415,8 @@ function entry({ author, date, text }: Message) {
   const line = element("p");
   const time = new Date(date);
   // Other programs can write these files too.
-  line.append(element("strong", author), " ", element("time", Number.isNaN(time.getTime()) ? "" : dates.format(time)));
-  item.append(line, element("p", text, "said"));
+  line.append(element("strong", visible(author)), " ", element("time", Number.isNaN(time.getTime()) ? "" : dates.format(time)));
+  item.append(line, element("p", visible(text), "said"));
   return item;
 }
 

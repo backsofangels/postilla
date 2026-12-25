@@ -8,12 +8,13 @@ mod others;
 mod server;
 mod sync;
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, MutexGuard, mpsc};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,13 @@ const IGNORE_DIRTY: &str = "--ignore-submodules=dirty";
 /// two words. In the C locale accented letters belong to words.
 const WORD: &str = r"[ \t]*(\\[a-zA-Z]+|[^[:space:][:punct:]]+|[[:punct:]])";
 
+/// The names and addresses written on this computer, and the folder of the app that remembers them.
+#[derive(Default)]
+struct Entered {
+    file: Option<PathBuf>,
+    pairs: HashSet<String>,
+}
+
 /// One Git operation at a time. Only the exchanges with other computers and the searches can be stopped.
 #[derive(Default)]
 pub struct Versions {
@@ -50,6 +58,9 @@ pub struct Versions {
     network: Runner,
     /// Its own, so that a time limit never stops a synchronisation.
     search: Runner,
+    entered: Mutex<Entered>,
+    /// Of the installed Git, asked once.
+    version: OnceLock<(u32, u32)>,
     /// How many times a folder was opened.
     #[cfg(test)]
     pub(crate) opened: std::sync::atomic::AtomicUsize,
@@ -68,8 +79,14 @@ pub struct Repository<'a> {
     /// The folder names a network folder as the other side: git-lfs must not reach for it.
     network_remote: bool,
     network: &'a Runner,
+    /// Large files are kept somewhere else than the text: nothing fetches or sends them.
+    lfs_elsewhere: Cell<bool>,
+    /// Whether receiving changed any file of the repository.
+    touched: Cell<bool>,
     /// Set while every command has to be one that can be stopped.
     search: Option<&'a Runner>,
+    version: (u32, u32),
+    entered: &'a Mutex<Entered>,
     _turn: MutexGuard<'a, ()>,
 }
 
@@ -100,7 +117,7 @@ pub struct Status {
     separate: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Author {
     name: String,
     email: String,
@@ -134,6 +151,15 @@ pub struct Comparison {
 }
 
 impl Versions {
+    /// `folder` is the app's own, for what has to last after closing.
+    pub fn remember_in(&self, folder: &Path) {
+        let file = folder.join("authors");
+        let mut entered = self.entered.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved = fs::read_to_string(&file).unwrap_or_default();
+        entered.pairs.extend(saved.lines().map(str::to_owned));
+        entered.file = Some(file);
+    }
+
     pub fn stop(&self) {
         self.network.stop();
         self.search.stop();
@@ -178,13 +204,29 @@ impl Versions {
             search_path().iter().map(|f| program(f, "git")).find(|p| p.is_file()).ok_or(Error::NoGit)?;
         let (folder, network, safe) = (plain(root), &self.network, Vec::new());
         let (prefix, network_remote) = (None, false);
-        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, _turn: turn };
+        refuse_network_names(root)?;
+        let mut repository = Repository { git, folder, prefix, safe, network_remote, network, search, lfs_elsewhere: Cell::new(false), touched: Cell::new(false), version: (0, 0), entered: &self.entered, _turn: turn };
+        repository.version = match self.version.get() {
+            Some(version) => *version,
+            None => {
+                let version = git_version(&text(&repository.run(&["--version"])?)).ok_or(Error::OldGit)?;
+                *self.version.get_or_init(|| version)
+            }
+        };
+        // Older ones ignore some of the protections set in `command`.
+        if repository.version < (2, 41) {
+            return Err(Error::OldGit);
+        }
         let output = repository.output(&["rev-parse", "--show-prefix"], None)?;
         if output.status.success() {
             repository.prefix = Some(text(&output.stdout).trim_end_matches(['\r', '\n']).to_owned());
             let settings = repository.run(&["config", "--show-scope", "--null", "--list"])?;
             repository.safe = defused(&settings).ok_or(Error::UnsafeSettings)?;
             repository.network_remote = names_network_remote(&settings);
+            // A partial clone makes Git reach for the other side on its own, to fetch what is missing.
+            if repository.network_remote && names_partial_clone(&settings) {
+                return Err(Error::UnsafeSettings);
+            }
             // Git writes this itself in a submodule. Elsewhere it moves the files to where the folder says.
             if parts(&settings).iter().any(|entry| entry.starts_with("core.worktree\n")) {
                 let own = root.ancestors().find(|folder| folder.join(".git").symlink_metadata().is_ok());
@@ -193,7 +235,13 @@ impl Versions {
                     return Err(Error::UnsafeSettings);
                 }
             }
+            // Every second part is a scope.
+            let local = parts(&settings);
+            let local = local.as_chunks::<2>().0.iter().filter(|[scope, _]| matches!(scope.as_str(), "local" | "worktree"));
+            let listing: String = local.map(|[_, entry]| entry.replacen('\n', "=", 1) + "\n").collect();
+            repository.check_lfs_hosts(&listing)?;
             repository.check_lfs_here()?;
+            repository.check_own_attributes(&parts(&settings))?;
             #[cfg(test)]
             if self.run_hooks.load(std::sync::atomic::Ordering::Relaxed) {
                 repository.safe.retain(|setting| !setting.starts_with("core.hooksPath="));
@@ -204,6 +252,8 @@ impl Versions {
             // Too incomplete for Git to read, so nothing was checked, and `init` would keep what is in it.
             return Err(Error::UnsafeSettings);
         }
+        let up = repository.prefix.as_deref().unwrap_or_default().matches('/').count();
+        check_nested(root.ancestors().nth(up).unwrap_or(root))?;
         Ok(repository)
     }
 }
@@ -225,6 +275,12 @@ fn refusal(output: &Output) -> Error {
     } else {
         Error::GitRefused
     }
+}
+
+/// From `git version 2.45.1.windows.1` or `git version 2.39.5 (Apple Git-154)`.
+fn git_version(said: &str) -> Option<(u32, u32)> {
+    let mut numbers = said.strip_prefix("git version ")?.split(['.', ' ', '-']).map(|n| n.trim().parse().ok());
+    Some((numbers.next()??, numbers.next()??))
 }
 
 /// Only plain names, one inside the other. Git refuses the rest, but others can send it in a version.
@@ -273,6 +329,12 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
                 return refused(section, name);
             }
             ("core", "sshcommand" | "askpass" | "pager" | "editor" | "alternaterefscommand") => true,
+            // Attributes of its own would hide or mix lines, also where `GIT_ATTR_SOURCE` is set.
+            ("core", "attributesfile") => true,
+            // Joins both sides without asking.
+            ("merge", "default") => return refused(section, name),
+            // They win over `user.name` and `user.email`, which the user confirms.
+            ("author" | "committer", "name" | "email") => true,
             // Git takes the first one it finds: nothing said later wins.
             ("core", "gitproxy") => return refused(section, name),
             // Read as more settings, or started by Git on its own. An included file can also change later.
@@ -310,6 +372,7 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
         // An empty merge driver would keep one side only, silently.
         // And an empty `sslVerify` would mean false.
         let otherwise = match section {
+            "core" if name == "attributesfile" => "/dev/null",
             "merge" => "git merge-file --marker-size=%L %A %O %B",
             "http" => "true",
             _ => "",
@@ -327,6 +390,20 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
         safe.extend(own.map(|(key, value)| format!("{key}={value}")));
     }
     Some(safe)
+}
+
+/// Whether `.git/info/attributes` leaves comparisons and joins as they are.
+fn plain_attributes(file: &str, settings: &[String]) -> bool {
+    let unused = |driver: &str| !settings.iter().any(|entry| entry.starts_with(&format!("diff.{driver}.")));
+    file.lines().map(str::trim).filter(|line| !line.starts_with('#')).all(|line| {
+        !line.starts_with("[attr]")
+            && line.split_whitespace().skip(1).all(|word| {
+                let name = word.trim_start_matches(['-', '!']).split('=').next().unwrap_or_default();
+                !matches!(name, "diff" | "merge" | "binary")
+                    || matches!(word, "diff=lfs" | "merge=lfs")
+                    || word.strip_prefix("diff=").is_some_and(unused)
+            })
+    })
 }
 
 /// git-lfs ignores `GIT_ALLOW_PROTOCOL`, and a folder or network path as its address can lead the computer
@@ -371,6 +448,26 @@ fn lfsconfig_safe(listing: &str) -> bool {
         })
 }
 
+fn lfs_addresses(listing: &str) -> impl Iterator<Item = &str> {
+    listing.lines().filter_map(|line| line.split_once('=')).filter_map(|(key, value)| {
+        let key = key.to_ascii_lowercase();
+        let remote = key.starts_with("remote.") && (key.ends_with(".lfsurl") || key.ends_with(".lfspushurl"));
+        (remote || matches!(&*key, "lfs.url" | "lfs.pushurl")).then_some(value)
+    })
+}
+
+/// The computer of a server address, without user and port.
+fn host(address: &str) -> Option<String> {
+    let authority = match address.split_once("://") {
+        Some((_, rest)) => rest.split(['/', '?', '#']).next()?,
+        None => address.split_once(':').filter(|(before, _)| before.contains('@'))?.0,
+    };
+    let server = authority.rsplit_once('@').map_or(authority, |(_, server)| server);
+    let port = |port: &str| port.bytes().all(|b| b.is_ascii_digit());
+    let host = server.rsplit_once(':').filter(|(_, after)| port(after)).map_or(server, |(host, _)| host);
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 /// Windows contacts the computer named by such a path as soon as anything looks at it.
 // shortcut: mapped drives and links to network folders look local, ask the system if that matters.
 fn network_path(path: &str) -> bool {
@@ -383,6 +480,255 @@ fn network_path(path: &str) -> bool {
             path.starts_with("//") || path.starts_with("/??/")
         }
     }
+}
+
+/// Before any Git command: reading its settings is enough for Git to reach for a network folder they name.
+/// All the folders above too: Git goes on upwards past a `.git` it does not recognise.
+fn refuse_network_names(root: &Path) -> Result<(), Error> {
+    for folder in root.ancestors() {
+        if check_dot(folder)? {
+            break;
+        }
+        // With `HEAD` and `commondir` Git takes the folder itself for a history, and reads where that points.
+        if folder.join("commondir").symlink_metadata().is_ok() {
+            return Err(Error::UnsafeSettings);
+        }
+    }
+    Ok(())
+}
+
+/// Git reads the histories inside the folder too, as soon as it lists or adds files. Links are not followed.
+fn check_nested(top: &Path) -> Result<(), Error> {
+    let mut folders = vec![top.to_owned()];
+    while let Some(folder) = folders.pop() {
+        // What cannot be read here, Git cannot read either.
+        for item in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if item.file_name().eq_ignore_ascii_case(".git") {
+                if folder != top {
+                    check_dot(&folder)?;
+                }
+            } else if item.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(item.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks the `.git` of one folder, if any. True if Git stops there.
+fn check_dot(folder: &Path) -> Result<bool, Error> {
+    let dot = folder.join(".git");
+    let Ok(data) = dot.symlink_metadata() else { return Ok(false) };
+    let git = if data.is_file() {
+        pointed(folder, &fs::read(&dot)?, "gitdir: ")?
+    } else if data.is_dir() {
+        dot
+    } else {
+        return Err(Error::UnsafeSettings);
+    };
+    check_git_folder(&git)?;
+    // A worktree keeps its settings in the main folder.
+    let common = match fs::read(git.join("commondir")) {
+        Ok(bytes) => {
+            let common = pointed(&git, &bytes, "")?;
+            check_git_folder(&common)?;
+            common
+        }
+        Err(_) => git.clone(),
+    };
+    Ok(recognised(&git, &common))
+}
+
+/// The folder a `.git` file or `commondir` names, only if Git cannot read it any other way.
+fn pointed(base: &Path, bytes: &[u8], prefix: &str) -> Result<PathBuf, Error> {
+    let path = std::str::from_utf8(bytes).ok().and_then(|named| named.strip_prefix(prefix));
+    let path = path.ok_or(Error::UnsafeSettings)?.trim_end_matches(['\r', '\n']);
+    // `network_path` comes before any look at the folder: looking is enough to contact it.
+    let drive = matches!(Path::new(path).components().next(), Some(Component::Prefix(_)));
+    if path.is_empty() || path != path.trim() || network_path(path) || drive && !Path::new(path).is_absolute() {
+        return Err(Error::UnsafeSettings);
+    }
+    // One step at a time: a link on the way could lead to another computer, and `join` may drop `a/..` unseen.
+    let mut folder = base.to_owned();
+    for part in Path::new(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => _ = folder.pop(),
+            Component::Prefix(_) | Component::RootDir => folder.push(part),
+            Component::Normal(name) => {
+                folder.push(name);
+                // Not `is_dir`, which follows a link.
+                if !folder.symlink_metadata().is_ok_and(|data| data.is_dir()) {
+                    return Err(Error::UnsafeSettings);
+                }
+            }
+        }
+    }
+    Ok(folder)
+}
+
+/// Whether Git stops here. Anything less and it may go on upwards, so this is not more lenient than Git.
+fn recognised(git: &Path, common: &Path) -> bool {
+    let head = fs::read(git.join("HEAD")).unwrap_or_default();
+    // Git reads only the first 255 bytes.
+    let named = head.len() <= 255
+        && (head.starts_with(b"ref: refs/") || {
+            let end = head.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |last| last + 1);
+            std::str::from_utf8(&head[..end]).is_ok_and(|id| check_id(id).is_ok())
+        });
+    named && common.join("objects").is_dir() && common.join("refs").is_dir()
+}
+
+fn check_git_folder(git: &Path) -> Result<(), Error> {
+    if git.symlink_metadata().is_ok_and(|data| data.is_symlink()) || has_link(git)? {
+        return Err(Error::UnsafeSettings);
+    }
+    // Grafts change which version comes before which.
+    if git.join("info/grafts").symlink_metadata().is_ok() {
+        return Err(Error::UnsafeSettings);
+    }
+    for worktree in fs::read_dir(git.join("worktrees")).into_iter().flatten().flatten() {
+        if fs::read(worktree.path().join("gitdir")).is_ok_and(|named| network_path(text(&named).trim())) {
+            return Err(Error::UnsafeSettings);
+        }
+    }
+    // The old ways to name a remote: an address in there is never looked at here.
+    for old in ["remotes", "branches"] {
+        if has_file(&git.join(old))? {
+            return Err(Error::UnsafeSettings);
+        }
+    }
+    let read = |name: &str| fs::read(git.join(name)).map(|bytes| text(&bytes)).unwrap_or_default();
+    // Quoted paths and chains of alternates: none is accepted.
+    let named = read("objects/info/alternates").lines().any(|line| !line.is_empty() && !line.starts_with('#'))
+        || {
+            let settings = ["config", "config.worktree"].map(read);
+            // A partial clone fetches by itself what is missing, also when it is inside another history.
+            let partial = settings.iter().any(|file| {
+                let file = file.to_ascii_lowercase();
+                file.contains("promisor") || file.contains("partialclone")
+            });
+            settings.iter().any(|file| config_refused(file, partial))
+        };
+    if named { Err(Error::UnsafeSettings) } else { Ok(()) }
+}
+
+/// A link anywhere inside can lead Git to another computer. Names only, nothing is followed.
+fn has_link(folder: &Path) -> Result<bool, Error> {
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        let items = match fs::read_dir(folder) {
+            Ok(items) => items,
+            // Gone in the meantime, or not there at all.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for item in items {
+            let item = item?;
+            let kind = item.file_type()?;
+            if kind.is_symlink() {
+                return Ok(true);
+            }
+            if kind.is_dir() {
+                folders.push(item.path());
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Anything but folders, at any depth.
+fn has_file(folder: &Path) -> Result<bool, Error> {
+    let items = match fs::read_dir(folder) {
+        Ok(items) => items,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    for item in items {
+        let item = item?;
+        if !item.file_type()?.is_dir() || has_file(&item.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Reads a settings file as Git does, without following it: true with an included file, or a network
+/// path as a value or in the name of a section.
+fn config_refused(file: &str, remotes_too: bool) -> bool {
+    let file = file.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let mut chars = file.chars();
+    let mut section = String::new();
+    while let Some(first) = chars.next() {
+        match first {
+            '#' | ';' => _ = chars.find(|c| *c == '\n'),
+            '[' => {
+                let (mut header, mut quoted) = (String::new(), false);
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => quoted = !quoted,
+                        '\\' => header.extend(chars.next()),
+                        ']' if !quoted => break,
+                        '\n' => break,
+                        c => header.push(c),
+                    }
+                }
+                let (name, part) = header.split_once([' ', '\t', '.']).unwrap_or((&header, ""));
+                section = name.to_ascii_lowercase();
+                if section.starts_with("include") || network_path(part.trim()) {
+                    return true;
+                }
+            }
+            c if c.is_whitespace() => {}
+            _ => {
+                // A name, then perhaps `=` and a value.
+                let mut rest = chars.clone();
+                let mut key = first.to_string();
+                let has_value = rest.find(|c| {
+                    let end = matches!(c, '=' | '\n' | '#' | ';');
+                    if !end {
+                        key.push(*c);
+                    }
+                    end
+                });
+                chars = rest;
+                match has_value {
+                    Some('=') => {}
+                    Some('#' | ';') => {
+                        chars.find(|c| *c == '\n');
+                        continue;
+                    }
+                    _ => continue,
+                }
+                let (mut value, mut quoted) = (String::new(), false);
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => quoted = !quoted,
+                        '\\' => match chars.next() {
+                            Some('\n') | None => {}
+                            Some(c) => value.push(c),
+                        },
+                        '\n' => break,
+                        '#' | ';' if !quoted => {
+                            chars.find(|c| *c == '\n');
+                            break;
+                        }
+                        c => value.push(c),
+                    }
+                }
+                let value = value.trim();
+                // Where the collaborators are is only reached by a synchronisation, which refuses it.
+                let other_side = matches!(
+                    (&*section, &*key.trim().to_ascii_lowercase()),
+                    ("remote", "url" | "pushurl" | "pushdefault") | ("branch", "remote" | "pushremote")
+                );
+                if (remotes_too || !other_side) && network_path(value.strip_prefix(":(optional)").unwrap_or(value)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// An address that is a folder, on this computer or on the network.
@@ -410,6 +756,14 @@ fn names_network_remote(listing: &[u8]) -> bool {
         // The name of a remote can be its address.
         let named = section == "remote" && network_path(part);
         matches!(scope.as_str(), "local" | "worktree") && (named || other_side && network_path(value))
+    })
+}
+
+fn names_partial_clone(listing: &[u8]) -> bool {
+    parts(listing).as_chunks::<2>().0.iter().any(|[scope, entry]| {
+        let key = entry.split_once('\n').map_or(entry.as_str(), |(key, _)| key);
+        let name = key.rsplit_once('.').map_or(key, |(_, name)| name);
+        matches!(scope.as_str(), "local" | "worktree") && (name == "promisor" || name.starts_with("partialclone"))
     })
 }
 
@@ -452,6 +806,8 @@ impl Repository<'_> {
             .env("GIT_OPTIONAL_LOCKS", "0")
             // A missing object is not fetched on the spot, from a place the folder chooses.
             .env("GIT_NO_LAZY_FETCH", "1")
+            // `refs/replace` would show other text than the one that is sent.
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             // Wins over the settings. A folder as the other side would run the hooks it contains.
             // The tests use folders as servers.
             .env("GIT_ALLOW_PROTOCOL", PROTOCOLS.join(":") + if cfg!(test) { ":file" } else { "" })
@@ -465,7 +821,7 @@ impl Repository<'_> {
             "GIT_CONFIG_GLOBAL",
             self.folder.ancestors().map(|f| f.join("gitconfig")).find(|f| f.is_file()).unwrap_or("/dev/null".into()),
         );
-        if self.network_remote {
+        if self.network_remote || self.lfs_elsewhere.get() {
             command.env("GIT_LFS_SKIP_SMUDGE", "1");
         }
         command
@@ -532,9 +888,74 @@ impl Repository<'_> {
     }
 
     fn check_lfs_config(&self, source: &[&str]) -> Result<(), Error> {
+        // `check-attr --source`, used on what goes with this file.
+        if self.version < (2, 40) {
+            return Err(Error::OldGit);
+        }
         let output = self.output(&[&["config", "--list"], source].concat(), None)?;
-        let safe = output.status.success() && lfsconfig_safe(&text(&output.stdout));
-        if safe { Ok(()) } else { Err(Error::UnsafeSettings) }
+        let listing = text(&output.stdout);
+        if !output.status.success() || !lfsconfig_safe(&listing) {
+            return Err(Error::UnsafeSettings);
+        }
+        self.check_lfs_hosts(&listing)
+    }
+
+    /// Large files go only where the text goes. Elsewhere, history and saving go on without them.
+    fn check_lfs_hosts(&self, listing: &str) -> Result<(), Error> {
+        if lfs_addresses(listing).next().is_none() {
+            return Ok(());
+        }
+        let (fetch, push) = self.addresses(&self.used_remote()?)?;
+        let used: Vec<_> = fetch.iter().chain(&push).collect();
+        for address in lfs_addresses(listing) {
+            // As `url.*.insteadOf` rewrites it. Nothing is contacted.
+            let real = text(&self.run(&["ls-remote", "--get-url", "--", address])?);
+            let real = real.trim();
+            let plain = |a: &str| a.to_ascii_lowercase().starts_with("http://");
+            // Without a remote, or with one whose computer is not known, nothing says it is the same place.
+            let elsewhere = used.is_empty() || used.iter().any(|used| host(used).is_none_or(|used| host(real) != Some(used)));
+            if elsewhere || plain(real) && !used.iter().all(|used| plain(used)) {
+                self.lfs_elsewhere.set(true);
+            }
+        }
+        Ok(())
+    }
+
+    /// For what reaches the other computers.
+    fn refuse_lfs_elsewhere(&self) -> Result<(), Error> {
+        if self.lfs_elsewhere.get() { Err(Error::UnsafeSettings) } else { Ok(()) }
+    }
+
+    /// The remote a synchronisation goes to, and the line of work there if the branch already says it.
+    fn chosen_remote(&self, branch: &str) -> Result<(Option<String>, Option<String>), Error> {
+        let setting = |name: &str| self.setting(&format!("branch.{branch}.{name}"));
+        if let (Some(remote), Some(theirs)) = (setting("remote")?, setting("merge")?)
+            && remote != "."
+        {
+            return Ok((Some(remote), Some(theirs)));
+        }
+        let remotes = text(&self.run(&["remote"])?);
+        let mut names = remotes.lines();
+        let remote = match (names.next(), names.next()) {
+            (Some(only), None) => Some(only),
+            _ => remotes.lines().find(|name| *name == "origin"),
+        };
+        Ok((remote.map(str::to_owned), None))
+    }
+
+    fn used_remote(&self) -> Result<String, Error> {
+        let branch = text(&self.output(&["symbolic-ref", "-q", "--short", "HEAD"], None)?.stdout);
+        Ok(self.chosen_remote(branch.trim_end())?.0.unwrap_or_else(|| "origin".to_owned()))
+    }
+
+    /// Where `remote` is read from and sent to. Without a remote of that name there is nothing.
+    fn addresses(&self, remote: &str) -> Result<(Vec<String>, Vec<String>), Error> {
+        let get = |way: &[&str]| -> Result<Vec<String>, Error> {
+            let output = self.output(&[&["remote", "get-url"], way, &["--", remote]].concat(), None)?;
+            let found = if output.status.success() { text(&output.stdout) } else { String::new() };
+            Ok(found.lines().map(str::to_owned).collect())
+        };
+        Ok((get(&["--all"])?, get(&["--push", "--all"])?))
     }
 
     /// A filter, an encoding or `ident` would make the written file differ from the one checked in the version.
@@ -558,6 +979,26 @@ impl Repository<'_> {
             Some(runner) if input.is_none() => runner.run(&mut command),
             _ => Self::finish(command, input),
         }
+    }
+
+    /// For what is shown or joined: a received `.gitattributes` must not hide or mix lines. Older Git
+    /// ignores the variable.
+    fn without_attributes(&self, args: &[&str]) -> Result<Output, Error> {
+        let empty = text(&self.run_with(&["hash-object", "-t", "tree", "--stdin"], Some(b""))?);
+        let mut command = self.command(args);
+        command.env("GIT_ATTR_SOURCE", empty.trim_end());
+        Self::finish(command, None)
+    }
+
+    /// These win over every attribute source. git-lfs may write its own here.
+    fn check_own_attributes(&self, settings: &[String]) -> Result<(), Error> {
+        let git = text(&self.run(&["rev-parse", "--git-common-dir"])?);
+        let file = self.folder.join(git.trim_end()).join("info/attributes");
+        let safe = match file.symlink_metadata() {
+            Ok(data) => data.is_file() && plain_attributes(&text(&fs::read(&file)?), settings),
+            Err(_) => true,
+        };
+        if safe { Ok(()) } else { Err(Error::UnsafeSettings) }
     }
 
     fn finish(mut command: Command, input: Option<&[u8]>) -> Result<Output, Error> {
@@ -667,6 +1108,40 @@ impl Repository<'_> {
         Ok((output.status.success() && !value.is_empty()).then_some(value))
     }
 
+    /// The name and address Git would sign with. None if the folder brings them and nobody wrote them
+    /// here: a copied folder would sign as who prepared it.
+    fn author(&self) -> Result<Option<(String, String)>, Error> {
+        Ok(self.found_author()?.and_then(|(name, email, known)| known.then_some((name, email))))
+    }
+
+    /// What the folder brings and nobody has written here yet: to propose it, never to sign with it.
+    pub fn proposed_author(&self) -> Result<Option<Author>, Error> {
+        // An incomplete one is never known: it is proposed too, so it is not replaced unseen.
+        let found = self.found_author()?.filter(|(_, _, known)| !known);
+        Ok(found.map(|(name, email, _)| Author { name, email }))
+    }
+
+    /// The name and address Git would use, and whether they can be trusted.
+    fn found_author(&self) -> Result<Option<(String, String, bool)>, Error> {
+        let get = |name: &str| -> Result<Option<(bool, String)>, Error> {
+            let output = self.output(&["config", "--show-scope", "--null", "--get", name], None)?;
+            let found = parts(&output.stdout);
+            let [scope, value] = &found[..] else { return Ok(None) };
+            let value = value.trim().to_owned();
+            let folder = matches!(scope.as_str(), "local" | "worktree");
+            Ok((output.status.success() && !value.is_empty()).then_some((folder, value)))
+        };
+        let (name, email) = (get("user.name")?, get("user.email")?);
+        if name.is_none() && email.is_none() {
+            return Ok(None);
+        }
+        let complete = name.is_some() && email.is_some();
+        let ((a, name), (b, email)) = (name.unwrap_or_default(), email.unwrap_or_default());
+        let entered = self.entered.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = complete && (!(a || b) || entered.pairs.contains(&format!("{name}\0{email}")));
+        Ok(Some((name, email, known)))
+    }
+
     /// Never invents a name: without a valid one, the user has to say it.
     fn check_author(&self, author: &Option<Author>) -> Result<(), Error> {
         let known = match author {
@@ -674,7 +1149,7 @@ impl Repository<'_> {
                 let good = |s: &str| !s.trim().is_empty() && !s.contains(['<', '>', '\n', '\0']);
                 good(name) && good(email) && email.contains('@')
             }
-            None => self.setting("user.name")?.is_some() && self.setting("user.email")?.is_some(),
+            None => self.author()?.is_some(),
         };
         if known { Ok(()) } else { Err(Error::NoAuthor) }
     }
@@ -684,6 +1159,15 @@ impl Repository<'_> {
         if let Some(Author { name, email }) = author {
             self.run(&["config", "--local", "user.name", name.trim()])?;
             self.run(&["config", "--local", "user.email", email.trim()])?;
+            let mut entered = self.entered.lock().unwrap_or_else(PoisonError::into_inner);
+            if entered.pairs.insert(format!("{}\0{}", name.trim(), email.trim()))
+                && let Some(file) = &entered.file
+            {
+                let list: Vec<_> = entered.pairs.iter().map(String::as_str).collect();
+                // Not remembered only means asked again.
+                let _ = file.parent().map(fs::create_dir_all);
+                let _ = fs::write(file, list.join("\n"));
+            }
         }
         Ok(())
     }
@@ -695,7 +1179,7 @@ impl Repository<'_> {
         if self.prefix.is_some() {
             self.set_author(author)?;
         }
-        Ok(name.or(self.setting("user.name")?).unwrap_or_default())
+        Ok(name.or(self.author()?.map(|(name, _)| name)).unwrap_or_default())
     }
 
     pub fn status(&self) -> Result<Status, Error> {
@@ -762,19 +1246,23 @@ impl Repository<'_> {
         if !self.has_versions()? {
             return Ok(Vec::new());
         }
-        let me = self.setting("user.email")?;
+        let me = self.author()?.map(|(_, email)| email);
         let (skip, count) = (format!("--skip={skip}"), format!("--max-count={PAGE}"));
-        let format = "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%s";
+        // A name or a title can hold anything but NUL.
+        let format = "--format=%H%x00%an%x00%ae%x00%aI%x00%s";
         let mut args = vec!["log", "-z", "--no-show-signature", format, &skip, &count];
         args.extend(self.scope());
-        let versions = parts(&self.run(&args)?);
-        Ok(versions
+        let output = self.run(&args)?;
+        // Not `parts`: an empty title is a field too.
+        let fields: Vec<_> = output.split(|b| *b == 0).map(text).collect();
+        Ok(fields
+            .as_chunks::<5>()
+            .0
             .iter()
-            .filter_map(|line| {
-                let mut fields = line.splitn(5, '\x1f').map(str::to_owned);
-                let (id, author, email) = (fields.next()?, fields.next()?, fields.next()?);
-                let mine = Some(&email) == me.as_ref();
-                Some(Version { id, author, mine, date: fields.next()?, message: fields.next()? })
+            .map(|[id, author, email, date, message]| {
+                let mine = Some(email) == me.as_ref();
+                let [id, author, date, message] = [id, author, date, message].map(String::clone);
+                Version { id, author, mine, date, message }
             })
             .collect())
     }
@@ -784,7 +1272,7 @@ impl Repository<'_> {
         let mut args = if with_now {
             vec!["diff", "--no-renames", id]
         } else {
-            vec!["show", "--format=", "--find-renames", "-m", "--first-parent", id]
+            vec!["show", "--format=", "--no-show-signature", "--find-renames", "-m", "--first-parent", id]
         };
         args.extend(["--relative", "--no-ext-diff", "--no-textconv", IGNORE_DIRTY]);
         args
@@ -826,7 +1314,11 @@ impl Repository<'_> {
         let mut args = Self::difference(id, with_now);
         args.extend(["--word-diff=porcelain", &words, "--unified=2", "--", &change.path]);
         args.extend(change.old.as_deref());
-        let output = self.run(&args)?;
+        let output = self.without_attributes(&args)?;
+        if !output.status.success() {
+            return Err(refusal(&output));
+        }
+        let output = output.stdout;
         Ok(read_comparison(&text(&output)))
     }
 
@@ -1398,18 +1890,42 @@ mod tests {
     }
 
     #[test]
-    fn downloads_no_large_files_with_a_network_folder_as_the_other_side() {
-        for key in ["remote.origin.url", "remote.origin.pushurl", "branch.main.remote", "branch.main.pushremote", "remote.pushdefault"] {
+    fn refuses_a_folder_that_names_a_network_folder() {
+        for key in ["remote.origin.url", "remote.origin.pushurl", "branch.main.remote", "core.worktree"] {
             for value in ["//example.invalid/x", r"\\example.invalid\x", "file://example.invalid/x"] {
                 let project = Project::started();
                 assert!(!skips_downloads(&project));
                 project.raw(&["config", key, value]);
-                assert!(skips_downloads(&project), "{key}={value}");
+                if key == "core.worktree" {
+                    assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings), "{key}={value}");
+                } else {
+                    // History and saving go on, only the synchronisation is refused.
+                    assert!(skips_downloads(&project), "{key}={value}");
+                    let synced = project.versions.open(&project.root).unwrap().sync("x", "y", None, None);
+                    assert!(matches!(synced, Err(Error::OnlyServers | Error::NoShared)), "{key}={value} {synced:?}");
+                }
+                let entry = listing(&[("local", &format!("{key}\n{value}"))]);
+                assert_eq!(names_network_remote(&entry), key != "core.worktree");
             }
         }
-        let project = Project::started();
-        project.raw(&["config", "remote.origin.url", &project.outside("x.git")]);
-        assert!(!skips_downloads(&project));
+        for file in [
+            "[include] path = x",
+            "[includeIf \"gitdir:x\"]\n",
+            "[a]\nb = \"\"//example.invalid/x\n",
+            "[a]\nb = /\\\n/example.invalid/x\n",
+            "[a]\nb = \\\\\\\\example.invalid\\\\x\n",
+            "[url \"//example.invalid/x\"]\n",
+        ] {
+            assert!(config_refused(file, false), "{file:?}");
+        }
+        assert!(!config_refused("# //x\n[core]\n\tbare = false ; //x\n\tsymlinks\n[a \"b]\"]\nc = https://example.invalid//x\n", false));
+        let project = Project::new();
+        project.write(".git", "gitdir: //example.invalid/x\n");
+        let outer = Project::started();
+        outer.raw(&["config", "a.b", "//example.invalid/x"]);
+        outer.write("capitoli/.git/HEAD", "x");
+        assert_eq!(outer.versions.open(&outer.root.join("capitoli")).err(), Some(Error::UnsafeSettings));
+        assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings));
     }
 
     #[test]
@@ -1724,6 +2240,275 @@ mod tests {
         assert_eq!((status.changes.len(), status.separate), (1, vec!["altro/".to_owned()]));
         project.save("Seconda");
         assert!(!project.git(&["ls-files"]).contains("altro"));
+    }
+
+    #[test]
+    fn a_name_cannot_split_the_fields_of_a_version() {
+        let project = Project::started();
+        project.write("main.tex", "Due\n");
+        project.raw(&["add", "main.tex"]);
+        project.raw(&["-c", "user.name=A\u{1f}b", "commit", "-q", "--allow-empty-message", "-m", ""]);
+        let list = project.open().list(0).unwrap();
+        assert_eq!((list[0].author.as_str(), list[0].message.as_str()), ("A\u{1f}b", ""));
+        assert_eq!(list[1].message, "Inizio");
+    }
+
+    #[test]
+    fn received_attributes_hide_nothing() {
+        let project = Project::started();
+        project.write(".gitattributes", "*.tex -diff eol=crlf\n");
+        project.save("Attributi");
+        let first = project.id("Inizio");
+        project.write("main.tex", "Uno tre.\r\n");
+        let change = Change { path: "main.tex".into(), old: None, kind: Kind::Modified };
+        let shown = project.open().compare(&first, true, &change).unwrap();
+        assert!(!shown.binary && shown.pieces.contains(&Piece::Removed(" due".into())), "{shown:?}");
+
+        project.write(".git/info/attributes", "*.tex -diff\n");
+        assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings));
+        assert!(plain_attributes("*.pdf filter=lfs diff=lfs merge=lfs -text\n# x -diff\ndiff.tex text\n", &[]));
+        assert_eq!(defused(&listing(&[("local", "merge.default\nunion")])), None);
+    }
+
+    #[test]
+    fn large_files_go_only_to_the_host_of_origin() {
+        let project = Project::started();
+        project.git(&["remote", "add", "origin", "git@example.invalid:a/b.git"]);
+        project.write(".lfsconfig", "[lfs]\nurl = https://u@Example.invalid:443/a\n");
+        assert!(!skips_downloads(&project));
+        let others = ["https://other.invalid/a", "https://example.invalid@other.invalid/a", "http://example.invalid/a"];
+        for other in others {
+            project.write(".lfsconfig", &format!("[lfs]\nurl = {other}\n"));
+            assert!(skips_downloads(&project), "{other}");
+            assert_eq!(project.open().sync("x", "y", None, None), Err(Error::UnsafeSettings), "{other}");
+        }
+        project.save("Ancora qui");
+        // The same, said in the settings of the folder.
+        fs::remove_file(project.root.join(".lfsconfig")).unwrap();
+        project.git(&["config", "lfs.url", "https://other.invalid/a"]);
+        assert!(skips_downloads(&project));
+    }
+
+    #[test]
+    fn refuses_links_grafts_and_network_worktrees_under_git() {
+        let refused = |project: &Project| project.versions.open(&project.root).err() == Some(Error::UnsafeSettings);
+        let project = Project::started();
+        let deep = project.root.join(".git/refs/heads/deep");
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(project.root.join("capitoli"), &deep).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(project.root.join("capitoli"), &deep).is_ok();
+        // Windows allows links only to some users.
+        assert!(!linked || refused(&project));
+        for (path, content) in [("info/grafts", ""), ("worktrees/x/gitdir", "//example.invalid/x/.git\n")] {
+            let project = Project::started();
+            project.write(&format!(".git/{path}"), content);
+            assert!(refused(&project), "{path}");
+        }
+    }
+
+    #[test]
+    fn stops_at_the_first_history_git_recognises() {
+        let project = Project::started();
+        let inner = project.inner("dentro");
+        fs::create_dir_all(project.root.join("dentro/.git/objects")).unwrap();
+        fs::write(project.root.join(".git/info/grafts"), "").unwrap();
+        // Without `HEAD` and `refs` Git goes on to the folder above, and so does the check.
+        assert_eq!(project.versions.open(&inner.root).err(), Some(Error::UnsafeSettings));
+        fs::create_dir(inner.root.join(".git/refs")).unwrap();
+        fs::write(inner.root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert!(project.versions.open(&inner.root).is_ok());
+    }
+
+    #[test]
+    fn goes_on_past_a_head_git_might_not_accept() {
+        let id = "a".repeat(40);
+        for (head, stops) in [
+            ("ref:\u{a0}refs/heads/main\n".to_owned(), false),
+            (format!("ref:{}refs/heads/main\n", " ".repeat(300)), false),
+            (format!("{id} \n"), false),
+            (format!("{id}\r\n"), true),
+        ] {
+            let project = Project::started();
+            let inner = project.inner("dentro");
+            for folder in ["objects", "refs"] {
+                fs::create_dir_all(inner.root.join(".git").join(folder)).unwrap();
+            }
+            fs::write(inner.root.join(".git/HEAD"), &head).unwrap();
+            fs::write(project.root.join(".git/info/grafts"), "").unwrap();
+            // Past it, the grafts of the folder above are found.
+            assert_eq!(refuse_network_names(&inner.root).is_ok(), stops, "{head:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_pointer_git_could_read_differently() {
+        let project = Project::started();
+        let inner = project.inner("dentro");
+        fs::create_dir_all(&inner.root).unwrap();
+        for (named, good) in [
+            ("gitdir: ../.git\n", true),
+            ("gitdir:  ../.git\n", false),
+            ("gitdir:../.git\n", false),
+            ("gitdir: ../.git \n", false),
+            ("gitdir: ../manca\n", false),
+        ] {
+            fs::write(inner.root.join(".git"), named).unwrap();
+            assert_eq!(refuse_network_names(&inner.root).is_ok(), good, "{named:?}");
+        }
+        for (named, good) in [(".\n", true), (" .\n", false), ("manca\n", false)] {
+            project.write(".git/commondir", named);
+            assert_eq!(refuse_network_names(&project.root).is_ok(), good, "{named:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_pointer_through_a_link() {
+        let project = Project::started();
+        let inner = project.inner("dentro");
+        fs::create_dir_all(&inner.root).unwrap();
+        let (link, target) = (inner.root.join("via"), project.root.join("capitoli"));
+        fs::create_dir_all(&target).unwrap();
+        // A junction needs no permission, a link does.
+        #[cfg(windows)]
+        {
+            let mut mklink = std::process::Command::new("cmd");
+            mklink.args(["/C", "mklink", "/J"]).arg(plain(&link)).arg(plain(&target));
+            assert!(mklink.output().unwrap().status.success());
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        for named in ["gitdir: via\n", "gitdir: via/../../.git\n"] {
+            fs::write(inner.root.join(".git"), named).unwrap();
+            assert!(refuse_network_names(&inner.root).is_err(), "{named:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_folder_git_could_take_for_a_history() {
+        let project = Project::started();
+        let inner = project.inner("dentro");
+        fs::create_dir_all(inner.root.join("altro")).unwrap();
+        // The folder itself, then one above it, then one with a `.git` Git does not recognise.
+        for (folder, dot) in [("", false), ("altro", false), ("altro", true)] {
+            let open = inner.root.join(folder);
+            if dot {
+                fs::create_dir(inner.root.join(".git")).unwrap();
+            }
+            fs::write(inner.root.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+            fs::write(inner.root.join("commondir"), "../.git\n").unwrap();
+            assert!(refuse_network_names(&open).is_err(), "{folder} {dot}");
+            fs::remove_file(inner.root.join("commondir")).unwrap();
+            assert!(refuse_network_names(&open).is_ok(), "{folder} {dot}");
+        }
+    }
+
+    #[test]
+    fn checks_every_history_inside_the_folder() {
+        for (path, content) in [
+            ("a/b/.git", "gitdir: //example.invalid/x\n"),
+            ("a/b/.git/config", "[a]\n\tb = //example.invalid/x\n"),
+            ("a/b/.git/config", "[remote \"o\"]\n\turl = //example.invalid/x\n\tpromisor = true\n"),
+            ("a/b/.git/commondir", "//example.invalid/x\n"),
+        ] {
+            let project = Project::started();
+            project.write(path, content);
+            // Not through `open`: Git must not run if the check is ever lost.
+            assert_eq!(check_nested(&project.root), Err(Error::UnsafeSettings), "{path}");
+        }
+        // Also beside the folder that is open, which Git sees as part of the same history.
+        let project = Project::started();
+        let inner = project.inner("dentro");
+        fs::create_dir_all(&inner.root).unwrap();
+        assert!(project.versions.open(&inner.root).is_ok());
+        project.write("accanto/.git", "gitdir: manca\n");
+        assert_eq!(project.versions.open(&inner.root).err(), Some(Error::UnsafeSettings));
+    }
+
+    #[test]
+    fn refuses_a_partial_clone_of_a_network_folder() {
+        for key in ["remote.origin.promisor", "remote.origin.partialclonefilter", "extensions.partialclone"] {
+            let project = Project::started();
+            project.raw(&["config", "remote.origin.url", "//example.invalid/x"]);
+            project.raw(&["config", key, "origin"]);
+            assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings), "{key}");
+        }
+    }
+
+    #[test]
+    fn refuses_remotes_written_in_files() {
+        for path in ["remotes/origin", "remotes/.DS_Store", "branches/a/b"] {
+            let project = Project::started();
+            fs::create_dir_all(project.root.join(".git/remotes/vuota")).unwrap();
+            fs::create_dir_all(project.root.join(".git/branches")).unwrap();
+            project.open();
+            project.write(&format!(".git/{path}"), "x");
+            assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings), "{path}");
+        }
+    }
+
+    #[test]
+    fn keeps_large_files_from_a_place_not_known_to_be_the_same() {
+        for (remote, skips) in [
+            (None, true),
+            (Some("file:///x"), true),
+            (Some("server:articolo"), true),
+            (Some("https://example.invalid/a.git"), false),
+        ] {
+            let project = Project::started();
+            if let Some(remote) = remote {
+                project.git(&["remote", "add", "origin", remote]);
+            }
+            project.git(&["config", "lfs.url", "https://example.invalid/a"]);
+            assert_eq!(skips_downloads(&project), skips, "{remote:?}");
+        }
+    }
+
+    #[test]
+    fn proposes_half_an_identity_without_signing_with_it() {
+        for (key, name, email) in [("user.name", "Anna", ""), ("user.email", "", "anna@example.org")] {
+            let project = Project::started();
+            project.raw(&["config", "--unset", "user.name"]);
+            project.raw(&["config", "--unset", "user.email"]);
+            project.raw(&["config", key, if name.is_empty() { email } else { name }]);
+            project.write("main.tex", "Due.\n");
+            let proposed = project.open().proposed_author().unwrap().unwrap();
+            assert_eq!((proposed.name.as_str(), proposed.email.as_str()), (name, email));
+            assert_eq!(project.open().save("x", None), Err(Error::NoAuthor));
+        }
+    }
+
+    #[test]
+    fn allows_a_diff_name_that_starts_nothing() {
+        let project = Project::started();
+        project.write(".git/info/attributes", "*.tex diff=tex\n");
+        project.open();
+        project.git(&["config", "diff.tex.textconv", "x"]);
+        assert_eq!(project.versions.open(&project.root).err(), Some(Error::UnsafeSettings));
+    }
+
+    #[test]
+    fn reads_the_version_of_git() {
+        assert_eq!(git_version("git version 2.45.1.windows.1\n"), Some((2, 45)));
+        assert_eq!(git_version("git version 2.39.5 (Apple Git-154)\n"), Some((2, 39)));
+        assert_eq!(git_version("other"), None);
+    }
+
+    #[test]
+    fn asks_again_who_is_writing_in_a_copied_folder() {
+        let project = Project::started();
+        let app = TempDir::new().unwrap();
+        let author = Author { name: "Anna Rossi".into(), email: "anna@example.org".into() };
+        let copy = Versions::default();
+        copy.remember_in(app.path());
+        project.write("main.tex", "Due.\n");
+        assert_eq!(copy.open(&project.root).unwrap().save("x", None), Err(Error::NoAuthor));
+        let proposed = copy.open(&project.root).unwrap().proposed_author().unwrap().unwrap();
+        assert!(!proposed.name.is_empty() && proposed.email.contains('@'));
+        copy.open(&project.root).unwrap().save("x", Some(author)).unwrap();
+        let later = Versions::default();
+        later.remember_in(app.path());
+        assert!(later.open(&project.root).unwrap().author_name(None).is_ok());
     }
 
     #[test]

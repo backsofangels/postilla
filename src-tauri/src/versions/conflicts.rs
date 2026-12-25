@@ -2,11 +2,11 @@
 //! Everything happens in Git's own storage: the project's files are not involved.
 
 use std::fs;
-use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
 
 use super::{MAX_TEXT, Repository, parts, refusal, text};
 use crate::comments;
@@ -190,7 +190,7 @@ impl Repository<'_> {
         // From the top: elsewhere the paths would be relative to the open folder.
         let top = self.top()?;
         let args = ["-C", &top, "-c", names, "merge-tree", "--write-tree", "-z", "--no-messages", "HEAD", theirs];
-        let output = self.output(&args, None)?;
+        let output = self.without_attributes(&args)?;
         let mut lines = parts(&output.stdout).into_iter();
         let tree = lines.next().unwrap_or_default();
         match output.status.code() {
@@ -314,7 +314,7 @@ impl Repository<'_> {
             return Ok(None);
         }
         let folder = self.scratch()?;
-        let files = ["mine", "base", "theirs"].map(|name| folder.join(name));
+        let files = ["mine", "base", "theirs"].map(|name| folder.path().join(name));
         for (file, text) in files.iter().zip(&texts) {
             fs::write(file, split(text))?;
         }
@@ -322,9 +322,7 @@ impl Repository<'_> {
         let size = format!("--marker-size={MARK}");
         // The user can prefer another way to show conflicts, but this one is not for reading.
         let args = ["-c", "merge.conflictStyle=merge", "merge-file", "-p", &size, &paths[0], &paths[1], &paths[2]];
-        let output = self.output(&args, None);
-        fs::remove_dir_all(folder)?;
-        let output = output?;
+        let output = self.output(&args, None)?;
         // The code is the number of conflicts, up to 127.
         if !matches!(output.status.code(), Some(0..=127)) {
             return Err(refusal(&output));
@@ -365,23 +363,21 @@ impl Repository<'_> {
         // An index of its own: the user's one follows the files on disk.
         let run = |args: &[&str], input: &str| {
             let mut command = self.command(&[&["-C", &top], args].concat());
-            command.env("GIT_INDEX_FILE", folder.join("index"));
+            command.env("GIT_INDEX_FILE", folder.path().join("index"));
             let output = Self::finish(command, Some(input.as_bytes()))?;
             if output.status.success() { Ok(output.stdout) } else { Err(refusal(&output)) }
         };
         let result = run(&["read-tree", tree], "")
             .and_then(|_| run(&["update-index", "-z", "--index-info"], &list))
             .and_then(|_| run(&["write-tree"], ""));
-        fs::remove_dir_all(&folder)?;
         Ok(text(&result?).trim_end().to_owned())
     }
 
-    /// A folder for a moment, next to the history and out of the user's sight.
-    fn scratch(&self) -> Result<PathBuf, Error> {
+    /// A folder for a moment, next to the history and out of the user's sight. Its name is new every
+    /// time: a folder can arrive with links where a fixed one would be, to write through them.
+    fn scratch(&self) -> Result<TempDir, Error> {
         let git = text(&self.run(&["rev-parse", "--absolute-git-dir"])?);
-        let folder = PathBuf::from(git.trim_end()).join("postilla");
-        fs::create_dir_all(&folder)?;
-        Ok(folder)
+        Ok(tempfile::Builder::new().prefix("postilla-").tempdir_in(git.trim_end())?)
     }
 }
 
@@ -397,6 +393,24 @@ mod tests {
         let lines = split("Vedi Fig. 3. Poi due.\n");
         let lines: Vec<_> = lines.lines().filter(|l| !l.starts_with(BETWEEN)).collect();
         assert_eq!(lines, ["Vedi Fig. 3. \u{1f}", "Poi due."]);
+    }
+
+    #[test]
+    fn never_writes_where_the_folder_already_has_something() {
+        let project = crate::versions::tests::Project::started();
+        for name in ["mine", "base", "theirs", "index"] {
+            project.write(&format!(".git/postilla/{name}"), "kept");
+        }
+        let git = project.open();
+        let tree = git.run(&["rev-parse", "HEAD^{tree}"]).unwrap();
+        git.write(text(&tree).trim_end(), &[]).unwrap();
+        let id = git.run(&["rev-parse", "HEAD:main.tex"]).unwrap();
+        let side = || Some(Side { mode: "100644".into(), id: text(&id).trim_end().into() });
+        let clash = Clash { path: "main.tex".into(), base: side(), mine: side(), theirs: side() };
+        assert!(git.sentences(&clash).unwrap().is_some());
+        for name in ["mine", "base", "theirs", "index"] {
+            assert_eq!(project.read(&format!(".git/postilla/{name}")).unwrap(), "kept");
+        }
     }
 
     #[test]

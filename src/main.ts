@@ -561,6 +561,7 @@ const comments = new Comments({
     commentCounts = files;
     markCurrent($("files"));
     $("resolved").hidden = !resolved;
+    $("comments-names").hidden = !files.size && !resolved;
     $("resolved").textContent = t("comments.resolved", { n: String(resolved) });
     $("comments-unread").textContent = unread.length ? t("comments.unread", { files: unread.join(", ") }) : "";
   },
@@ -596,9 +597,11 @@ const others: Others = new Others({
   view: () => view,
   file: () => current,
   blocked: () => document.body.inert,
-  listed: (files) => {
-    $("others-files").textContent = files.length ? t("others.files", { files: shortList(files) }) : "";
-    $("others-seen").hidden = !files.length;
+  listed: (files, more) => {
+    const notes = files.length ? [t("others.files", { files: shortList(files) })] : [];
+    if (more) notes.push(t("others.more"));
+    $("others-files").textContent = notes.join("\n");
+    $("others-seen").hidden = !notes.length;
     markCurrent($("files"));
   },
   here: (text) => {
