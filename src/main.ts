@@ -21,6 +21,7 @@ import { Palette } from "./palette";
 import { Preview } from "./preview";
 import { gitReady, needsPrograms, startPrograms } from "./programs";
 import { ProjectSearch } from "./search";
+import { Settings } from "./settings";
 import { Setup } from "./setup";
 import { Share } from "./share";
 import { Shared } from "./shared";
@@ -682,6 +683,8 @@ const setup: Setup = new Setup({
   compile,
 });
 
+const settings = new Settings(() => compile());
+
 const sync = new Sync({
   flush: saveNow,
   changing,
@@ -776,6 +779,10 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     if (!$("project").hidden && !$("outline").hidden && !document.querySelector("dialog:modal")) focusOutline();
+  } else if (event.key === ",") {
+    event.preventDefault();
+    event.stopPropagation();
+    settings.open();
   } else if (event.key.toLowerCase() === "s") {
     event.preventDefault();
     current?.flush();

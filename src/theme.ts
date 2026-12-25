@@ -16,23 +16,21 @@ export const themed = (): Extension => compartment.of(EditorView.darkTheme.of(is
 /** Call once. The view is the one that shows the files. */
 export function startTheme(view: EditorView): void {
   const system = matchMedia("(prefers-color-scheme: dark)");
-  const selects = [...document.querySelectorAll<HTMLSelectElement>("#theme, #theme-start")];
+  const select = document.querySelector<HTMLSelectElement>("#theme")!;
   let choice = choiceOf(localStorage.getItem(KEY));
 
   function apply() {
     const dark = choice === "dark" || (choice === "system" && system.matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    for (const select of selects) select.value = choice;
+    select.value = choice;
     view.dispatch({ effects: compartment.reconfigure(EditorView.darkTheme.of(dark)) });
   }
 
-  for (const select of selects) {
-    select.addEventListener("change", () => {
-      choice = choiceOf(select.value);
-      localStorage.setItem(KEY, choice);
-      apply();
-    });
-  }
+  select.addEventListener("change", () => {
+    choice = choiceOf(select.value);
+    localStorage.setItem(KEY, choice);
+    apply();
+  });
   system.addEventListener("change", apply);
   apply();
 }

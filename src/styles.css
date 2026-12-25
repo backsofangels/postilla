@@ -902,11 +902,6 @@ nav button.more {
   gap: 8px;
 }
 
-/* A <details> has no gap to take back. */
-#setup-advanced label {
-  margin: 12px 0 0;
-}
-
 @media (max-width: 900px) {
   #project header {
     gap: 8px;
@@ -1150,31 +1145,27 @@ mark,
   border: 1px solid var(--edge);
 }
 
-#theme,
-#theme-start {
-  height: 32px;
-  padding: 0 8px;
-  font: inherit;
-  border-radius: 8px;
-}
-
-#theme {
-  width: 100%;
-}
-
-label[for="theme"] {
-  display: block;
-  margin: 16px 0 4px;
-  color: var(--muted);
-}
-
-label[for="theme-start"] {
-  margin-right: 8px;
-  color: var(--muted);
-}
-
-#theme-start {
+.start-tools {
+  display: flex;
+  gap: 8px;
   margin-top: 32px;
+}
+
+.start-tools button {
+  height: 32px;
+}
+
+#settings .group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+#settings .group label {
+  margin: 0;
 }
 
 #new-project fieldset {
@@ -1494,27 +1485,12 @@ dialog:modal ~ dialog::backdrop {
   color: var(--change);
 }
 
-#start > [data-open-programs] {
-  height: 32px;
-  margin-left: 8px;
-}
-
 .foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.foot #theme {
-  flex: 1 1 150px;
+  margin-top: 16px;
 }
 
 .foot button {
-  flex: none;
-  width: auto;
   border: 1px solid var(--edge);
-  height: 32px;
-  padding: 0 8px;
 }
 
 #programs .program {
