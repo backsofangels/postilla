@@ -2,7 +2,7 @@ import type { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { fromFolder } from "./complete";
 import { up } from "./files";
-import { explain, t } from "./i18n";
+import { explain, language, t } from "./i18n";
 import { type Change, type Engine, engineOf, programChanges, rootChanges } from "./magic";
 import { $, blocking, busy } from "./window";
 
@@ -30,6 +30,7 @@ export class Setup {
   #dialog = $<HTMLDialogElement>("setup");
   #main = $<HTMLSelectElement>("setup-main");
   #engine = $<HTMLSelectElement>("setup-engine");
+  #lualatex = $<HTMLInputElement>("setup-lualatex");
   /** What the dialog was opened on: only the values that differ are written. */
   #open = "";
   #wasMain = "";
@@ -44,6 +45,7 @@ export class Setup {
     button.onclick = () => this.#show();
     this.#main.onchange = () => this.#readEngine(this.#main.value);
     this.#engine.onchange = () => this.#describe();
+    this.#lualatex.onchange = () => this.#setLualatex(this.#lualatex.checked);
     $("setup-form").onsubmit = (event) => {
       event.preventDefault();
       this.#apply();
@@ -75,9 +77,34 @@ export class Setup {
     this.#main.disabled = !tex;
     $("setup-main-hint").textContent = t(tex ? "setup.mainHint" : "setup.mainNeedsTex");
     $("setup-problem").textContent = "";
+    $<HTMLDetailsElement>("setup-advanced").open = false;
+    this.#allowed(await invoke<boolean>("lualatex_allowed").catch(() => false));
     await this.#readEngine(this.#main.value);
     this.#wasMain = this.#main.value;
     this.#dialog.showModal();
+  }
+
+  /** Shows what Rust says. It is Rust that keeps LuaLaTeX from running. */
+  #allowed(allowed: boolean) {
+    this.#lualatex.checked = allowed;
+    this.#engine.querySelector<HTMLOptionElement>('[value="lualatex"]')!.disabled = !allowed;
+    $("setup-lualatex-off").textContent = allowed ? "" : t("setup.lualatexOff");
+  }
+
+  async #setLualatex(allow: boolean) {
+    let problem = "";
+    await busy(this.#dialog, async () => {
+      try {
+        this.#allowed(await invoke<boolean>("set_lualatex", { allow, language }));
+      } catch (error) {
+        this.#allowed(!allow);
+        problem = explain(error);
+      }
+      // A choice of LuaLaTeX not applied yet does not survive turning it off.
+      await this.#readEngine(this.#main.value);
+    });
+    if (problem) $("setup-problem").textContent = problem;
+    this.project.compile();
   }
 
   async #readEngine(main: string) {

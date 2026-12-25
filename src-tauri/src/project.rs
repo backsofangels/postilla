@@ -1,7 +1,7 @@
 //! Reads and writes the files of the open project, without ever losing text.
 
 use std::ffi::OsStr;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -147,12 +147,32 @@ pub fn save(root: &Path, path: &str, text: &str, expected: &str) -> Result<(), E
         Ok(_) | Err(Error::NotText | Error::TooBig) => return Err(Error::Changed),
         Err(e) => return Err(e),
     }
-    // Write aside, then replace: a crash leaves the old file or the new one, never half.
+    replace(&file, text.as_bytes(), Some(permissions))
+}
+
+/// For a file the user picked in a dialog, which may not exist yet.
+pub fn replace_or_create(file: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let permissions = match fs::metadata(file) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if permissions.as_ref().is_some_and(Permissions::readonly) {
+        return Err(Error::ReadOnly);
+    }
+    replace(file, bytes, permissions)
+}
+
+/// Write aside, then replace: a crash leaves the old file or the new one, never half.
+/// shortcut: on Unix a new file is readable by its owner only; set a mode if Postilla ships there.
+fn replace(file: &Path, bytes: &[u8], permissions: Option<Permissions>) -> Result<(), Error> {
     let mut temp = NamedTempFile::with_prefix_in(".postilla-", file.parent().ok_or(Error::Io)?)?;
-    temp.write_all(text.as_bytes())?;
-    temp.as_file().set_permissions(permissions)?;
+    temp.write_all(bytes)?;
+    if let Some(permissions) = permissions {
+        temp.as_file().set_permissions(permissions)?;
+    }
     temp.as_file().sync_all()?;
-    temp.persist(&file).map_err(|e| Error::from(e.error))?;
+    temp.persist(file).map_err(|e| Error::from(e.error))?;
     Ok(())
 }
 
@@ -220,6 +240,17 @@ mod tests {
         save(&root, "capitoli/metodo.tex", "", "Metodo\n").unwrap();
         assert_eq!(fs::read(root.join("capitoli/metodo.tex")).unwrap(), b"");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_picked_file_is_created_or_replaced_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("a.pdf");
+        for bytes in [&b"primo, lungo"[..], b"due"] {
+            replace_or_create(&file, bytes).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), bytes);
+        }
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
     }
 
     #[test]

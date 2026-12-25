@@ -33,20 +33,6 @@ test("warns about missing citations and references once each, when nothing else 
   ]);
 });
 
-test("reads the messages of Tectonic, whose file names have no extension", () => {
-  const log = `capitoli/cap:3: Undefined control sequence
-something bad happened inside XeTeX; its output follows:
-e2.tex:3: ! LaTeX Error: File \`inventato.sty' not found.
- (cap
-! Undefined control sequence.
-l.3 qui \\sbagliato
-                  `;
-  expect(summary(log)).toEqual([
-    ["tex.undefinedCommand", "\\sbagliato", "capitoli/cap.tex", 3],
-    ["tex.packageMissing", "inventato.sty", "e2.tex", 3],
-  ]);
-});
-
 test("finds the place of a missing package in the MiKTeX log", () => {
   const log = `! LaTeX Error: File \`inventato.sty' not found.
 
