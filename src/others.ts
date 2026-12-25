@@ -1,4 +1,4 @@
-import { type Extension, StateEffect, StateField, type Text } from "@codemirror/state";
+import { type Extension, RangeSetBuilder, StateEffect, StateField, type Text } from "@codemirror/state";
 import { EditorView, gutter, GutterMarker } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { language, t } from "./i18n";
@@ -81,7 +81,6 @@ class Marker extends GutterMarker {
   }
   toDOM() {
     const dom = document.createElement("span");
-    dom.textContent = "▍";
     dom.title = this.title;
     return dom;
   }
@@ -91,6 +90,8 @@ class Marker extends GutterMarker {
 export class Others {
   files = new Set<string>();
   #request = 0;
+  #again = false;
+  #running: Promise<void> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private project: Project) {}
@@ -100,11 +101,20 @@ export class Others {
       marks,
       gutter({
         class: "cm-others",
-        lineMarker: (view, line) => {
-          const title = titleAt(view.state.doc, view.state.field(marks), line.from);
-          return title ? new Marker(title) : null;
+        markers: (view) => {
+          const { doc } = view.state;
+          const { from, to } = view.viewport;
+          // The marks are gone through once, then each line only looks at those in sight.
+          const near = view.state.field(marks).filter((mark) => mark.from <= to && mark.to >= from);
+          const found = new RangeSetBuilder<GutterMarker>();
+          for (let at = from; near.length && at <= to; ) {
+            const line = doc.lineAt(at);
+            const title = titleAt(doc, near, line.from);
+            if (title) found.add(line.from, line.from, new Marker(title));
+            at = line.to + 1;
+          }
+          return found.finish();
         },
-        lineMarkerChange: ({ startState, state }) => startState.field(marks) !== state.field(marks),
       }),
       EditorView.updateListener.of(({ startState, state, selectionSet }) => {
         if (selectionSet || startState.field(marks) !== state.field(marks)) this.#here(state);
@@ -120,13 +130,31 @@ export class Others {
   /** Forgets the project before another one opens. */
   reset() {
     this.#request++;
+    this.#again = false;
     clearTimeout(this.#timer);
     this.#list([]);
     this.project.here("");
   }
 
-  async refresh(): Promise<void> {
-    const request = ++this.#request;
+  /** One call at a time: what is asked meanwhile is asked again after it. */
+  refresh(): Promise<void> {
+    this.#again = true;
+    return (this.#running ??= this.#run());
+  }
+
+  async #run() {
+    try {
+      while (this.#again) {
+        this.#again = false;
+        await this.#ask();
+      }
+    } finally {
+      this.#running = undefined;
+    }
+  }
+
+  async #ask() {
+    const request = this.#request;
     clearTimeout(this.#timer);
     const later = () => {
       this.#timer = setTimeout(() => this.refresh(), RETRY);
@@ -141,7 +169,7 @@ export class Others {
     } catch {
       return;
     }
-    if (request !== this.#request) return;
+    if (this.#again || request !== this.#request) return;
     const view = this.project.view();
     if (this.project.file() !== file || (file && view.state.doc !== doc)) return later();
     this.#list(found.files);

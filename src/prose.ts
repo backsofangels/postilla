@@ -277,7 +277,9 @@ export function plainMath(text: string, at: number): boolean {
   if (ranges.some(({ from, to }) => from <= at && at < to)) return false;
   // Math still open has no range: look for its opener in the paragraph before the cursor.
   const before = text.slice(0, at);
-  const start = Math.max(0, ...[...before.matchAll(/\n[ \t\r]*\n/g)].map((found) => found.index + found[0].length));
+  const breaks = [...before.matchAll(/\n[ \t\r]*\n/g)];
+  const paragraph = breaks[breaks.length - 1];
+  const start = paragraph ? paragraph.index + paragraph[0].length : 0;
   let last = start;
   for (const { from, to } of ranges) {
     if (to <= start || from >= at) continue;

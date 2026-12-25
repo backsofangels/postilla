@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { countWords, skipped } from "./prose";
+import { countWords, plainMath, skipped } from "./prose";
 import { unchecked } from "./spelling";
 
 const left = (text: string) => {
@@ -56,4 +56,9 @@ test("closes long groups and keeps brackets inside braces apart", () => {
   const long = "a ".repeat(5000);
   expect(countWords(`\\newcommand{\\x}{${long}} si`)).toBe(1);
   expect(left("\\x[{]}] \\y[[z] fine")).toBe("  fine");
+});
+
+test("plainMath stands a great many paragraphs", () => {
+  const text = "a\n\n".repeat(300_000);
+  expect(plainMath(text, text.length)).toBe(true);
 });

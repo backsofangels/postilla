@@ -85,3 +85,25 @@ test("reads nothing while the files are being replaced", async () => {
   await vi.advanceTimersByTimeAsync(1000);
   expect(invoke).toHaveBeenCalledOnce();
 });
+
+test("keeps one call in flight, and drops an answer that is already old", async () => {
+  const { others, listed } = setup();
+  const calls: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(() => new Promise((resolve, reject) => void calls.push({ resolve, reject })));
+  const done = others.refresh();
+  others.refresh();
+  others.refresh();
+  expect(calls).toHaveLength(1);
+  calls[0].reject("no");
+  await vi.advanceTimersByTimeAsync(0);
+  others.reset();
+  others.refresh();
+  calls[1].resolve({ files: ["old.tex"], places: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  calls[2].resolve({ files: ["new.tex"], places: [] });
+  await done;
+  expect(calls).toHaveLength(3);
+  expect(listed.mock.calls).toEqual([[[]], [["new.tex"]]]);
+});

@@ -111,7 +111,7 @@ const names = (all: string[]) => {
   return [listed(files), comments ? t("save.comments", { n: String(comments) }) : ""].filter(Boolean).join(", ");
 };
 
-const listed = (files: string[]) =>
+export const listed = (files: string[]) =>
   files.slice(0, LISTED).join(", ") + (files.length > LISTED ? ` ${t("save.others", { n: String(files.length - LISTED) })}` : "");
 
 /** `chosen`: the user has just decided about the texts, so those choices are in a version too. */
