@@ -1,0 +1,27 @@
+\documentclass[11pt,a4paper]{book}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Title of the thesis}
+\author{Name Surname}
+\date{\today}
+
+\begin{document}
+\frontmatter
+\maketitle
+\tableofcontents
+
+\mainmatter
+\input{chapters/introduction}
+\input{chapters/method}
+\input{chapters/conclusions}
+
+\backmatter
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

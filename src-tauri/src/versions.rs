@@ -3,6 +3,7 @@
 
 mod conflicts;
 mod download;
+mod others;
 #[cfg(test)]
 mod server;
 mod sync;
@@ -22,6 +23,7 @@ use crate::tools::{Runner, plain, program, quiet, search_path};
 pub use conflicts::Resolution;
 use download::PROTOCOLS;
 pub use download::{Downloads, Proposal, proposal};
+pub use others::Others;
 pub use sync::Synced;
 
 const PAGE: usize = 100;
@@ -222,6 +224,13 @@ fn defused(listing: &[u8]) -> Option<Vec<String>> {
                     | "git-lfs filter-process --skip"
             ),
             ("diff", "external" | "command" | "textconv") | ("merge", "driver") => true,
+            // Files that `blame`, `log` and `status` read on their own. `:(optional)` could hide a network path.
+            ("blame", "ignorerevsfile") | ("mailmap", "file") | ("diff", "orderfile")
+            | ("core", "excludesfile" | "attributesfile")
+                if network_path(value) || value.starts_with(":(") =>
+            {
+                return refused(section, name);
+            }
             ("core", "sshcommand" | "askpass" | "pager" | "editor" | "alternaterefscommand") => true,
             // Git takes the first one it finds: nothing said later wins.
             ("core", "gitproxy") => return refused(section, name),
@@ -1173,6 +1182,20 @@ mod tests {
             assert_eq!(defused(&listing(&[("local", &entry)])), None, "{key}");
             assert_eq!(defused(&listing(&[("worktree", &entry)])), None, "{key}");
             assert!(defused(&listing(&[("global", &entry)])).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn refuses_files_to_read_from_the_network() {
+        for key in ["blame.ignorerevsfile", "mailmap.file", "diff.orderfile", "core.excludesfile", "core.attributesfile"] {
+            for value in ["//server.invalid/x", "\\\\server.invalid\\x", ":(optional)//server.invalid/x"] {
+                let entry = format!("{key}\n{value}");
+                for scope in ["local", "worktree"] {
+                    assert_eq!(defused(&listing(&[(scope, &entry)])), None, "{scope} {entry}");
+                }
+                assert!(defused(&listing(&[("global", &entry)])).is_some(), "{entry}");
+            }
+            assert!(defused(&listing(&[("local", &format!("{key}\n.names"))])).is_some(), "{key}");
         }
     }
 

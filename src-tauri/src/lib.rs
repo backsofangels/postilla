@@ -8,6 +8,7 @@ mod search;
 mod spelling;
 mod symbols;
 mod synctex;
+mod templates;
 mod tools;
 mod versions;
 
@@ -20,13 +21,16 @@ use project::{Entry, Error};
 use search::{Found, LastReplacement, Replaced};
 use symbols::Symbols;
 use synctex::Place;
+use templates::{Language, Template};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-use versions::{Author, Change, Comparison, Downloads, Proposal, Resolution, Status, Synced, Version, Versions};
+use versions::{
+    Author, Change, Comparison, Downloads, Others, Proposal, Resolution, Status, Synced, Version, Versions,
+};
 
-/// The open project folder. Only the folder dialog can change it, or a project just downloaded in a new
-/// folder, so the web side cannot reach files the user did not choose. With it, whether the user said that
+/// The open project folder. Only the folder dialog can change it, or a project just downloaded or created
+/// in a new folder, so the web side cannot reach files the user did not choose. With it, whether the user said that
 /// it may run code, which the web side cannot say in their place.
 #[derive(Default)]
 struct Root(Mutex<Option<(PathBuf, bool)>>);
@@ -117,6 +121,19 @@ fn open_shared(
     name: &str,
 ) -> Result<String, Error> {
     root.open(downloads.download(&folder.get(&app)?, address, name)?)
+}
+
+/// Creates a project from a template in the folder of the shared projects and opens it. Returns its name.
+#[tauri::command(async)]
+fn create_project(
+    app: AppHandle,
+    root: State<Root>,
+    folder: State<SharedFolder>,
+    template: Template,
+    language: Language,
+    name: &str,
+) -> Result<String, Error> {
+    root.open(templates::create(&folder.get(&app)?, template, language, name)?)
 }
 
 #[tauri::command(async)]
@@ -417,6 +434,17 @@ fn sync(
 }
 
 #[tauri::command(async)]
+fn others_changes(root: State<Root>, versions: State<Versions>, path: Option<String>) -> Result<Others, Error> {
+    let root = root.get()?;
+    versions.open(&root)?.others(&root, path.as_deref())
+}
+
+#[tauri::command(async)]
+fn others_seen(root: State<Root>, versions: State<Versions>) -> Result<(), Error> {
+    versions.open(&root.get()?)?.others_seen()
+}
+
+#[tauri::command(async)]
 fn stop_sync(versions: State<Versions>) {
     versions.stop();
 }
@@ -437,6 +465,7 @@ pub fn run() {
             choose_shared_folder,
             open_shared,
             stop_shared,
+            create_project,
             list_folder,
             read_file,
             save_file,
@@ -470,6 +499,8 @@ pub fn run() {
             restore_version,
             sync_place,
             sync,
+            others_changes,
+            others_seen,
             stop_sync
         ])
         .build(tauri::generate_context!())
