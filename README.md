@@ -42,6 +42,9 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Suggerimenti per comandi, ambienti, etichette, file e citazioni. Le citazioni si trovano anche per autore o titolo.
 - Creazione, rinomina ed eliminazione dei file. Quelli eliminati vanno nel cestino del sistema.
 - Indice del documento, con il conteggio approssimativo delle parole.
+- Nuovo progetto da un modello (articolo, tesi, relazione, lettera), in italiano o in inglese. La prima compilazione può scaricare i pacchetti mancanti.
+- Tavolozza dei simboli matematici (`Ctrl+Shift+M`).
+- Tema chiaro, scuro o come il computer.
 - Controllo ortografico con i dizionari di Windows: ogni lingua funziona solo se il suo controllo è installato nelle impostazioni di Windows. Solo su Windows.
 
 ### PDF
@@ -63,6 +66,7 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Sincronizzazione con un pulsante. Le modifiche di più persone si uniscono frase per frase.
 - Se due persone hanno cambiato la stessa frase, Postilla mostra i due testi e un'anteprima del risultato. I file restano com'erano fino alla conferma.
 - Commenti a margine con risposte, conservati fuori dai file LaTeX.
+- Le righe cambiate dagli altri sono segnate a margine, con autore e data, finché non si segnano come viste. Dopo la riapertura di un progetto compaiono alla prima azione su versioni o sincronizzazione.
 
 L'interfaccia è in italiano e in inglese.
 
