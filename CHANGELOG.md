@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.9.0] - 2026-12-26
+## [0.9.1] - 2026-12-26
 
 Prima versione con pacchetti da scaricare. È ancora un prototipo: leggi prima [Avvertenze](#avvertenze) e [Limiti noti](#limiti-noti).
 
@@ -59,6 +59,7 @@ Pacchetti e sorgenti: <https://github.com/backsofangels/postilla/releases>
 - Commenti a margine con risposte, conservati in file JSON nella cartella `postille/`, fuori dai file LaTeX.
 - Le righe cambiate dagli altri sono segnate a margine, con autore e data, finché non le segni come viste.
 - Pannello "Programmi" che mostra se Git e MiKTeX sono installati, con le istruzioni per installarli.
+- Installazione assistita dal pannello "Programmi", dopo una conferma: Git e MiKTeX con `winget` su Windows, Git con gli strumenti di Apple su macOS. Su Linux c'è la guida con i comandi. Non ancora provata con un'installazione vera.
 - Un'unica finestra "Impostazioni" per i programmi, gli account, l'aspetto e LuaLaTeX.
 
 ### Distribuzione

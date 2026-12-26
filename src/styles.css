@@ -1493,10 +1493,19 @@ dialog:modal ~ dialog::backdrop {
   border: 1px solid var(--edge);
 }
 
+#programs {
+  scroll-padding-bottom: 130px;
+}
+
 #programs .program {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+#programs .program button {
+  align-self: flex-start;
+  margin-top: 4px;
 }
 
 #programs .state {
@@ -1529,6 +1538,6 @@ dialog:modal ~ dialog::backdrop {
   user-select: all;
 }
 
-#programs-check[aria-disabled="true"] {
+#programs [aria-disabled="true"] {
   cursor: progress;
 }

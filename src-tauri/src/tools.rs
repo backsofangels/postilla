@@ -88,6 +88,64 @@ pub fn browse(page: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// What `install` can put on the computer.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Installable {
+    Git,
+    Miktex,
+}
+
+/// The winget of Windows, only from its own place: never one found on PATH or in a project.
+pub fn winget() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let file = PathBuf::from(env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
+    // An app execution alias: following it can fail although it starts.
+    (file.is_absolute() && file.symlink_metadata().is_ok()).then_some(file)
+}
+
+/// The command that installs, or none where the app cannot. `os` is `env::consts::OS`.
+pub fn installer(os: &str, what: Installable, winget: Option<&Path>) -> Option<Command> {
+    match (os, what) {
+        ("windows", _) => {
+            let id = match what {
+                Installable::Git => "Git.Git",
+                Installable::Miktex => "MiKTeX.MiKTeX",
+            };
+            let windows = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
+            // Through `cmd /K`, so that the window stays open when winget finishes.
+            let line = format!(r#"""{}" install --id {id} --exact --source winget""#, winget?.display());
+            let mut command = Command::new(windows.join("System32").join("cmd.exe"));
+            command.current_dir(&windows).args(["/D", "/S", "/K"]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+                // As it is: `cmd` does not read the quoting that `arg` adds.
+                command.raw_arg(line).creation_flags(CREATE_NEW_CONSOLE);
+            }
+            #[cfg(not(windows))]
+            command.arg(line);
+            Some(command)
+        }
+        ("macos", Installable::Git) => {
+            let mut command = Command::new("/usr/bin/xcode-select");
+            command.arg("--install").current_dir("/");
+            Some(command)
+        }
+        _ => None,
+    }
+}
+
+/// Starts the installer and does not wait for it.
+pub fn launch(mut command: Command) -> Result<(), Error> {
+    let mut child = command.spawn().map_err(|_| Error::InstallFailed)?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// Runs one program at a time and can stop it, with the programs it started.
 #[derive(Default)]
 pub struct Runner(Mutex<Process>);
@@ -155,5 +213,24 @@ mod tests {
         quiet(command.env("PATH", "a"));
         let path = command.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value);
         assert_eq!(path, Some("a".as_ref()));
+    }
+
+    /// Only looks at the command: nothing is ever started.
+    #[test]
+    fn builds_only_the_fixed_install_commands() {
+        let winget = Path::new(r"C:\Users\A B\winget.exe");
+        for (what, id) in [(Installable::Git, "Git.Git"), (Installable::Miktex, "MiKTeX.MiKTeX")] {
+            let command = installer("windows", what, Some(winget)).unwrap();
+            assert!(Path::new(command.get_program()).ends_with("System32/cmd.exe"));
+            assert!(command.get_current_dir().is_some());
+            let line = format!(r#"""C:\Users\A B\winget.exe" install --id {id} --exact --source winget""#);
+            assert_eq!(command.get_args().collect::<Vec<_>>(), ["/D", "/S", "/K", &line]);
+            assert!(installer("windows", what, None).is_none());
+            assert!(installer("linux", what, Some(winget)).is_none());
+        }
+        let command = installer("macos", Installable::Git, None).unwrap();
+        assert_eq!(command.get_program(), "/usr/bin/xcode-select");
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["--install"]);
+        assert!(installer("macos", Installable::Miktex, None).is_none());
     }
 }
