@@ -54,6 +54,7 @@
           <button id="spelling" data-t="spelling.toggle" aria-pressed="true" hidden></button>
           <button id="open-palette" data-t="palette.open" hidden></button>
           <button id="others-seen" data-t="others.seen" hidden></button>
+          <button id="save-template" data-t="template.save"></button>
         </div>
         <ul id="files"></ul>
         <p id="comments-unread"></p>
@@ -341,6 +342,19 @@
         <p id="new-project-problem" role="alert"></p>
         <button id="new-project-confirm" class="primary" data-t="project.confirm"></button>
       </form>
+    </dialog>
+
+    <dialog id="template" class="panel" aria-labelledby="template-title">
+      <div class="heading">
+        <h2 id="template-title" data-t="template.save"></h2>
+        <button data-close data-t="panel.close"></button>
+      </div>
+      <form id="template-form">
+        <label for="template-name" data-t="files.name"></label>
+        <input id="template-name" required pattern=".*\S.*" autocomplete="off" spellcheck="false" aria-describedby="template-problem" />
+        <button class="primary" data-t="template.confirm"></button>
+      </form>
+      <p id="template-problem" class="problem" role="alert"></p>
     </dialog>
 
     <dialog id="palette" class="panel" aria-labelledby="palette-title">

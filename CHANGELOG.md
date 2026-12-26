@@ -1,5 +1,9 @@
 # Changelog
 
+## [Non rilasciato]
+
+- Puoi salvare il progetto aperto come modello personale e sceglierlo in «Nuovo progetto».
+
 ## [0.9.1] - 2026-12-26
 
 Prima versione con pacchetti da scaricare. È ancora un prototipo: leggi prima [Avvertenze](#avvertenze) e [Limiti noti](#limiti-noti).
