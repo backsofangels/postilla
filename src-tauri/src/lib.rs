@@ -490,9 +490,9 @@ struct MiktexProgram {
 
 /// Looked up again every time: the user may have just installed them.
 fn programs(folders: &[PathBuf], root: Option<&Path>, winget: Option<&Path>) -> Result<Programs, Error> {
-    // xcode-select only adds tools that are not there at all: it cannot update an old or broken Git.
+    // An install does not repair a broken Git, and xcode-select only adds tools that are not there at all.
     let installable = |what, state| {
-        state != "ready" && (consts::OS != "macos" || state == "missing") && tools::installer(consts::OS, what, winget).is_some()
+        !matches!(state, "ready" | "broken") && (consts::OS != "macos" || state == "missing") && tools::installer(consts::OS, what, winget).is_some()
     };
     let (state, version) = match versions::find_git(folders, root, |command| Ok(tools::quiet(command).output()?))? {
         versions::Git::Ready(_, _, version) => ("ready", Some(version)),
@@ -520,22 +520,22 @@ async fn check_programs(app: AppHandle) -> Result<Programs, Error> {
 fn install_question(language: &str, os: &str, what: Installable) -> Result<[&'static str; 3], Error> {
     let question = match (language, os, what) {
         ("it", "windows", Installable::Git) => {
-            "Installo Git con winget, il gestore di pacchetti di Windows (pacchetto Git.Git). Si apre una finestra in cui seguire l'installazione e accettare licenze e richieste di Windows. Continuo?"
+            "Installo o aggiorno Git con winget, il gestore di pacchetti di Windows (pacchetto Git.Git). Si apre una finestra in cui seguire l'installazione e accettare licenze e richieste di Windows. Continuo?"
         }
         ("it", "windows", Installable::Miktex) => {
             "Installo MiKTeX con winget, il gestore di pacchetti di Windows (pacchetto MiKTeX.MiKTeX). Si apre una finestra in cui seguire l'installazione e accettare licenze e richieste di Windows. Continuo?"
         }
         ("it", "macos", Installable::Git) => {
-            "Installo Git con gli strumenti da riga di comando di Apple (Command Line Tools). Si apre la finestra di macOS in cui confermare e accettare la licenza. Continuo?"
+            "Installo Git con gli strumenti da riga di comando di Apple (Command Line Tools). Si apre la finestra di macOS in cui confermare e accettare la licenza. Se la versione installata da Apple è troppo vecchia, la guida spiega come aggiornarla. Continuo?"
         }
         ("en", "windows", Installable::Git) => {
-            "Git will be installed with winget, the package manager of Windows (package Git.Git). A window opens where you can follow the installation and accept licences and Windows prompts. Continue?"
+            "Git will be installed or updated with winget, the package manager of Windows (package Git.Git). A window opens where you can follow the installation and accept licences and Windows prompts. Continue?"
         }
         ("en", "windows", Installable::Miktex) => {
             "MiKTeX will be installed with winget, the package manager of Windows (package MiKTeX.MiKTeX). A window opens where you can follow the installation and accept licences and Windows prompts. Continue?"
         }
         ("en", "macos", Installable::Git) => {
-            "Git will be installed with Apple's Command Line Tools. A macOS window opens where you confirm and accept the licence. Continue?"
+            "Git will be installed with Apple's Command Line Tools. A macOS window opens where you confirm and accept the licence. If the version Apple installs is too old, the guide explains how to update it. Continue?"
         }
         _ => return Err(Error::InstallFailed),
     };
