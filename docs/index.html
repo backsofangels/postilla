@@ -27,7 +27,7 @@
         </div>
         <div class="nota" role="note">
           <strong>Versione 0.9.2, un prototipo</strong>
-          <p>Si scarica dalle <a href="https://github.com/backsofangels/postilla/releases">release su GitHub</a>. Su Windows c'è la versione portabile, senza installazione. Nessun pacchetto è firmato.</p>
+          <p>Si scarica dalle <a href="https://github.com/backsofangels/postilla/releases">release su GitHub</a>. <a href="#installare">Come si installa</a>. Su Windows c'è la versione portabile, senza installazione. Nessun pacchetto è firmato.</p>
         </div>
       </div>
 
@@ -98,6 +98,43 @@
               <li><strong>Per condividere:</strong> un account GitHub o GitLab, oppure l'accesso a un server Git. L'accesso si fa dal browser; in alternativa si usa una chiave personale (token), che Postilla ti aiuta a creare.</li>
             </ul>
             <p><a href="installa/">Come installare Git e MiKTeX, passo per passo</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="installare">
+        <div class="riga">
+          <div>
+            <h2 id="installare">Come installare Postilla</h2>
+            <p>Scarica dalle <a href="https://github.com/backsofangels/postilla/releases">release</a> il file per il tuo sistema. I pacchetti non sono firmati, quindi al primo avvio il sistema mostra un avviso: confermalo solo se hai scaricato il file da quella pagina.</p>
+
+            <h3>Windows</h3>
+            <ol>
+              <li>Scarica il file <code>.zip</code> per Windows.</li>
+              <li>Estrai tutto lo zip in una cartella, per esempio in Documenti. Non avviare il programma da dentro lo zip.</li>
+              <li>Apri <code>postilla.exe</code>.</li>
+              <li>Se compare "PC protetto da Windows", premi "Ulteriori informazioni" e poi "Esegui comunque".</li>
+            </ol>
+
+            <h3>macOS</h3>
+            <p><strong>Questi passi non sono ancora stati provati.</strong></p>
+            <ol>
+              <li>Scarica il file <code>.dmg</code>.</li>
+              <li>Aprilo e trascina Postilla in Applicazioni.</li>
+              <li>Apri Postilla. macOS la blocca: chiudi l'avviso.</li>
+              <li>Apri "Impostazioni di Sistema" &gt; "Privacy e sicurezza", scorri in basso e premi "Apri comunque".</li>
+            </ol>
+
+            <h3>Linux</h3>
+            <p><strong>Questi passi non sono ancora stati provati.</strong></p>
+            <p>Su Debian e Ubuntu scarica il file <code>.deb</code> e, nella cartella in cui si trova, esegui:</p>
+            <pre><code>sudo apt install ./postilla-*.deb</code></pre>
+            <p>Sulle altre distribuzioni scarica il file <code>.AppImage</code> ed esegui:</p>
+            <pre><code>chmod +x postilla-*.AppImage
+./postilla-*.AppImage</code></pre>
+            <p>Se l'AppImage non parte e l'errore nomina FUSE, installa <code>libfuse2</code> (su Ubuntu 24.04 si chiama <code>libfuse2t64</code>).</p>
+
+            <p>Poi installa <a href="installa/">Git e MiKTeX</a>.</p>
           </div>
         </div>
       </section>
