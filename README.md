@@ -99,7 +99,7 @@ Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. 
 | [Git](https://git-scm.com/) 2.41 o successivo | Versioni e sincronizzazione | |
 | [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati |
 
-Per installarli c'è una [guida passo passo](https://backsofangels.github.io/postilla/installa/), anche [in inglese](https://backsofangels.github.io/postilla/installa/en/). Dentro Postilla, in "Impostazioni" > "Programmi", si vede che cosa è già pronto.
+Per installarli c'è una [guida passo passo](https://backsofangels.github.io/postilla/installa/), anche [in inglese](https://backsofangels.github.io/postilla/installa/en/). Dentro Postilla, in "Impostazioni" > "Programmi", si vede che cosa è già pronto; dove è possibile c'è anche il pulsante "Installa" (o "Aggiorna"). Su Linux c'è solo la guida.
 
 Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
