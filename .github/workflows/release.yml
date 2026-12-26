@@ -1,0 +1,117 @@
+# Pushing a tag such as v0.9.0 builds the app for every system and prepares a draft GitHub release,
+# which a person publishes. Started by hand, it only builds: to try it before the tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      # Every system says what is wrong with it, in one run.
+      fail-fast: false
+      matrix:
+        include:
+          # No installer: the program goes in a zip, ready to run.
+          - os: windows-latest
+            platform: windows-x64
+            options: --no-bundle
+          # One file for both Intel and Apple Silicon.
+          - os: macos-latest
+            platform: macos-universal
+            options: --bundles dmg --target universal-apple-darwin
+          # Not the latest: the app does not start on systems older than the one that builds it.
+          - os: ubuntu-24.04
+            platform: linux-x64
+            options: --bundles deb,appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      # Here and not only when publishing: a mistake shows before the long builds.
+      - name: Check that the tag is the version of the app and is in the changelog
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, the app is v$version"
+            exit 1
+          fi
+          sh scripts/release-notes.sh "$version" > /dev/null
+      - name: Install the system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf
+      - name: Add the Intel target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: npm ci
+      - run: npm test
+      # The app embeds the interface, so it has to exist before the Rust tests.
+      - run: npm run build
+      - run: cargo test --locked
+        working-directory: src-tauri
+      - run: npm run tauri build -- ${{ matrix.options }}
+      - name: Name the packages after the ref and the commit
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          # Started by hand, the ref is a branch, which can have slashes.
+          ref=${GITHUB_REF_NAME//[^A-Za-z0-9._-]/-}
+          name="postilla-$ref-$(git rev-parse --short=7 HEAD)-$PLATFORM"
+          mkdir packages
+          if [ "$RUNNER_OS" = Windows ]; then
+            mkdir "$name"
+            cp src-tauri/target/release/postilla.exe LICENSE THIRD-PARTY-LICENSES.txt packaging/LEGGIMI.txt "$name/"
+            7z a -tzip "packages/$name.zip" "$name"
+          else
+            for file in src-tauri/target/{,*/}release/bundle/*/*.{dmg,deb,AppImage}; do
+              if [ -f "$file" ]; then cp "$file" "packages/$name.${file##*.}"; fi
+            done
+          fi
+          ls -l packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}
+          path: packages/
+          if-no-files-found: error
+
+  # Only when every system is ready, so a release is never incomplete.
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # Before the download: a checkout empties the folder.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Prepare the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l packages
+          sh scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+          title="postilla-$GITHUB_REF_NAME-$(git rev-parse --short=7 HEAD)"
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "$title" --notes-file notes.md
