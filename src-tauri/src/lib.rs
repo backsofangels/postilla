@@ -208,9 +208,50 @@ fn open_shared(
     Ok(name)
 }
 
+/// Where the personal templates are. The web side only names them.
+fn template_store(app: &AppHandle) -> Result<PathBuf, Error> {
+    Ok(config_folder(app)?.join("templates"))
+}
+
+#[tauri::command(async)]
+fn save_template(app: AppHandle, root: State<Root>, name: &str) -> Result<(), Error> {
+    templates::save(&root.get()?, &template_store(&app)?, name)
+}
+
+#[tauri::command(async)]
+fn list_templates(app: AppHandle) -> Result<Vec<String>, Error> {
+    templates::list(&template_store(&app)?)
+}
+
+/// Moves a personal template to the trash. Asked here, with words the web side cannot change. False if the user said no.
+#[tauri::command(async)]
+fn remove_template(window: WebviewWindow, name: &str, interface: &str) -> Result<bool, Error> {
+    let store = template_store(window.app_handle())?;
+    // Refused before the question.
+    templates::personal(&store, name)?;
+    let name = name.trim();
+    let [question, yes, no] = remove_template_question(interface, name);
+    if !confirm(window, question, yes, no) {
+        return Ok(false);
+    }
+    // Looked at again: the question can stay open for long.
+    templates::personal(&store, name)?;
+    files::remove(&store.canonicalize()?, name)?;
+    Ok(true)
+}
+
+fn remove_template_question(language: &str, name: &str) -> [String; 3] {
+    let (question, yes, no) = match language {
+        "it" => (format!("Sposto il modello \"{name}\" nel cestino?"), "Sposta nel cestino", "Annulla"),
+        _ => (format!("Move the template \"{name}\" to the trash?"), "Move to trash", "Cancel"),
+    };
+    [question, yes.to_owned(), no.to_owned()]
+}
+
 /// Creates a project from a template in the folder of the shared projects and opens it. Returns its name.
 /// Asked here first: the web side alone cannot write a folder on the computer. `interface` is the language
-/// of the question, `language` the one of the text.
+/// of the question, `language` the one of the text. With `custom`, the personal template of that name is
+/// copied, and `template` and `language` do not count.
 #[tauri::command(async)]
 fn create_project(
     window: WebviewWindow,
@@ -221,13 +262,26 @@ fn create_project(
     language: Language,
     name: &str,
     interface: &str,
+    custom: Option<String>,
 ) -> Result<String, Error> {
+    // Before the question: a template that is not there is not asked about.
+    let custom = custom.map(|custom| templates::personal(&template_store(&app)?, &custom)).transpose()?;
     let parent = folder.get(&app)?;
     let [question, yes, no] = create_question(interface, &parent, name)?;
     if !confirm(window, question, yes, no) {
         return Err(Error::Stopped);
     }
-    root.open(templates::create(&parent, template, language, name)?)
+    // Again after the question: the folder must still not be a link.
+    if let Some(source) = &custom
+        && !source.symlink_metadata()?.is_dir()
+    {
+        return Err(Error::Missing);
+    }
+    let made = match custom {
+        Some(source) => templates::copy(&source, &parent, name)?,
+        None => templates::create(&parent, template, language, name)?,
+    };
+    root.open(made)
 }
 
 /// The question before a new project, with where it goes. A name that would be refused is not shown.
@@ -1030,6 +1084,9 @@ pub fn run() {
             open_shared,
             stop_shared,
             create_project,
+            save_template,
+            list_templates,
+            remove_template,
             list_folder,
             read_file,
             save_file,

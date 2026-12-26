@@ -20,7 +20,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 ## Stato del progetto
 
-Postilla è un prototipo, alla versione 0.9.1. Prima di usarlo conviene sapere che:
+Postilla è un prototipo, alla versione 0.9.2. Prima di usarlo conviene sapere che:
 
 - i pacchetti non sono firmati e, per funzionare, usano Git e MiKTeX installati sul computer;
 - su Windows 11 è stato provato, nella versione portabile; macOS e Linux non sono ancora stati provati da una persona, anche se il codice li prevede;
@@ -49,6 +49,7 @@ Il dettaglio è nella sezione [Funzionalità](#funzionalità).
 - Creazione, rinomina ed eliminazione dei file. Quelli eliminati vanno nel cestino del sistema.
 - Indice del documento, con il conteggio approssimativo delle parole.
 - Nuovo progetto da un modello (articolo, tesi, relazione, lettera), in italiano o in inglese. La prima compilazione può scaricare i pacchetti mancanti.
+- Modelli personali: il progetto aperto si salva come modello e si sceglie in «Nuovo progetto».
 - Tavolozza dei simboli matematici (`Ctrl+Shift+M`).
 - Tema chiaro, scuro o come il computer.
 - Controllo ortografico con i dizionari di Windows: ogni lingua funziona solo se il suo controllo è installato nelle impostazioni di Windows. Solo su Windows.
