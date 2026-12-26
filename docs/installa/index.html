@@ -14,6 +14,8 @@
       h3 { font-size: 1.15rem; }
       h2 { margin-top: 40px; }
       code { overflow-wrap: anywhere; }
+      pre { overflow-x: auto; }
+      pre code { overflow-wrap: normal; }
     </style>
   </head>
   <body>
@@ -23,10 +25,12 @@
     <ul>
       <li><a href="#windows">Windows</a></li>
       <li><a href="#macos">macOS</a></li>
+      <li><a href="#linux">Linux</a></li>
       <li><a href="#problemi">Se qualcosa non va</a></li>
     </ul>
 
     <h2 id="windows">Windows</h2>
+    <p>Se in "Impostazioni" &gt; "Programmi" c'è il pulsante "Installa" (o "Aggiorna"), puoi partire da lì: segui la finestra che si apre, poi premi "Ricontrolla". Altrimenti segui questi passi.</p>
     <h3>Git</h3>
     <ol>
       <li>Scarica il programma di installazione da <a href="https://git-scm.com/">git-scm.com</a>.</li>
@@ -55,6 +59,24 @@
       <li>Installalo per l'utente attuale, con <span lang="en">"Install missing packages on the fly: Yes"</span>.</li>
       <li>Apri <span lang="en">MiKTeX Console</span> e cerca gli aggiornamenti.</li>
     </ol>
+    <p>Poi torna in Postilla, apri "Impostazioni" > "Programmi" e premi "Ricontrolla".</p>
+
+    <h2 id="linux">Linux</h2>
+    <p><strong>Questi passi non sono ancora stati provati.</strong></p>
+    <h3>Git</h3>
+    <p>Su Debian e Ubuntu:</p>
+    <pre><code>sudo apt update
+sudo apt install git</code></pre>
+    <p>Su Fedora:</p>
+    <pre><code>sudo dnf install git</code></pre>
+    <p>Poi controlla la versione: serve la 2.41 o successiva.</p>
+    <pre><code>git --version</code></pre>
+    <p>Ubuntu 22.04 e Debian 12 hanno una versione più vecchia: serve una fonte più recente. Solo su Ubuntu si può usare il PPA git-core:</p>
+    <pre><code>sudo add-apt-repository ppa:git-core/ppa
+sudo apt update
+sudo apt install git</code></pre>
+    <h3>MiKTeX</h3>
+    <p>Segui le istruzioni per la tua distribuzione su <a href="https://miktex.org/download">miktex.org/download</a>, che spiega come aggiungere il repository di MiKTeX. Poi apri <span lang="en">MiKTeX Console</span> e cerca gli aggiornamenti.</p>
     <p>Poi torna in Postilla, apri "Impostazioni" > "Programmi" e premi "Ricontrolla".</p>
 
     <h2 id="problemi">Se qualcosa non va</h2>

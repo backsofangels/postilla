@@ -3,9 +3,12 @@ import { type Key, language, t } from "./i18n";
 import { $ } from "./window";
 
 export interface Programs {
-  git: { state: "ready" | "missing" | "old" | "broken"; version: string | null };
-  miktex: { state: "ready" | "missing" | "other" };
+  git: { state: "ready" | "missing" | "old" | "broken"; version: string | null; installable: boolean };
+  miktex: { state: "ready" | "missing" | "other"; installable: boolean };
 }
+
+type Program = keyof Programs;
+const PROGRAMS: Program[] = ["git", "miktex"];
 
 /** The same page that `open_setup_guide` opens: shown when the browser does not. */
 export const GUIDE = `https://backsofangels.github.io/postilla/installa/${language === "it" ? "" : "en/"}`;
@@ -14,7 +17,8 @@ export const GUIDE = `https://backsofangels.github.io/postilla/installa/${langua
 const SEEN = "postilla.programsShown";
 
 let last: Programs | undefined;
-let checking = false;
+/** A check or the start of an installation: one at a time, as both write the status. */
+let busy = false;
 let checked = () => {};
 
 export const needsPrograms = (error: unknown) => error === "no_git" || error === "old_git" || error === "broken_git" || error === "no_engine";
@@ -30,6 +34,12 @@ export function gitStatus({ state, version }: Programs["git"]) {
 
 export const miktexStatus = ({ state }: Programs["miktex"]) =>
   t(state === "ready" ? "programs.ready" : state === "missing" ? "programs.missing" : "programs.otherLatex");
+
+/** The label of the install button, or no button. */
+export function installLabel({ state, installable }: Programs[Program]): Key | undefined {
+  if (state === "ready" || !installable) return;
+  return state === "old" ? "programs.update" : "programs.install";
+}
 
 /** What to say after a check. `before`: what the check the user asked to repeat had found. */
 export function summary(now: Programs, before?: Programs): Key | undefined {
@@ -59,6 +69,14 @@ function show() {
     $(id).classList.toggle("ready", state === "ready");
     $(`${id}-without`).hidden = state === "ready";
   }
+  for (const program of PROGRAMS) {
+    const button = $(`programs-${program}-install`);
+    const key = installLabel(last[program]);
+    const focused = document.activeElement === button;
+    if (key) button.textContent = t(key);
+    button.hidden = !key;
+    if (!key && focused) $("programs-check").focus();
+  }
   $("programs-title").textContent = t(allReady(last) ? "programs.title" : "programs.titleMissing");
   const line = missingLine(last);
   $("settings-programs").textContent = line || t("programs.ready");
@@ -67,11 +85,29 @@ function show() {
   $("start-missing-how").textContent = t(git.state !== "ready" && miktex.state !== "ready" ? "programs.howBoth" : "programs.how");
 }
 
+function setBusy(value: boolean) {
+  busy = value;
+  for (const id of ["programs-check", "programs-git-install", "programs-miktex-install"]) $(id).ariaDisabled = String(value);
+}
+
+async function install(program: Program) {
+  if (busy) return;
+  setBusy(true);
+  $("programs-status").textContent = "";
+  try {
+    // False: the user said no to the system's question, and there is nothing to add.
+    if (await invoke<boolean>("install_program", { program, language })) $("programs-status").textContent = t("programs.follow");
+  } catch {
+    $("programs-status").textContent = t("programs.installFailed");
+  } finally {
+    setBusy(false);
+  }
+}
+
 /** `again`: the user asked, so the answer says whether anything changed. */
 export async function checkPrograms(again = false) {
-  if (checking) return;
-  checking = true;
-  $("programs-check").ariaDisabled = "true";
+  if (busy) return;
+  setBusy(true);
   // Emptied first, so that the same answer is announced again.
   $("programs-status").textContent = "";
   const before = again ? last : undefined;
@@ -86,8 +122,7 @@ export async function checkPrograms(again = false) {
     if ($<HTMLDialogElement>("programs").open) $("programs-status").textContent = t("programs.checkFailed");
     if (!last) $("settings-programs").textContent = t("programs.checkFailed");
   } finally {
-    checking = false;
-    $("programs-check").ariaDisabled = "false";
+    setBusy(false);
   }
 }
 
@@ -115,6 +150,7 @@ export async function startPrograms(onChecked: () => void) {
   checked = onChecked;
   for (const button of document.querySelectorAll<HTMLElement>("[data-open-programs]")) button.onclick = open;
   $("programs-check").onclick = () => checkPrograms(true);
+  for (const program of PROGRAMS) $(`programs-${program}-install`).onclick = () => install(program);
   $("programs-guide").onclick = async () => {
     $("programs-address").hidden = true;
     try {
