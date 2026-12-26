@@ -14,6 +14,7 @@ mod templates;
 mod tools;
 mod versions;
 
+use std::env::consts;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,6 +28,7 @@ use services::{Invitation, Person, Projects};
 use symbols::Symbols;
 use synctex::Place;
 use templates::{Language, Template};
+use tools::Installable;
 use tauri::ipc::Response;
 use tauri::plugin::{self, TauriPlugin};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, Wry};
@@ -477,29 +479,77 @@ struct Programs {
 struct GitProgram {
     state: &'static str,
     version: Option<String>,
+    installable: bool,
 }
 
 #[derive(serde::Serialize)]
 struct MiktexProgram {
     state: &'static str,
+    installable: bool,
 }
 
 /// Looked up again every time: the user may have just installed them.
-fn programs(folders: &[PathBuf], root: Option<&Path>) -> Result<Programs, Error> {
+fn programs(folders: &[PathBuf], root: Option<&Path>, winget: Option<&Path>) -> Result<Programs, Error> {
+    let installable = |what, state| state != "ready" && tools::installer(consts::OS, what, winget).is_some();
     let (state, version) = match versions::find_git(folders, root, |command| Ok(tools::quiet(command).output()?))? {
         versions::Git::Ready(_, _, version) => ("ready", Some(version)),
         versions::Git::Old(version) => ("old", Some(version)),
         versions::Git::Broken => ("broken", None),
         versions::Git::Missing => ("missing", None),
     };
-    let miktex = MiktexProgram { state: compile::miktex_state(folders, root) };
-    Ok(Programs { git: GitProgram { state, version }, miktex })
+    let git = GitProgram { state, version, installable: installable(Installable::Git, state) };
+    let state = compile::miktex_state(folders, root);
+    let miktex = MiktexProgram { state, installable: installable(Installable::Miktex, state) };
+    Ok(Programs { git, miktex })
 }
 
 /// Does not wait for the turn of Git: the settings must not hang during a synchronisation.
 #[tauri::command]
 async fn check_programs(app: AppHandle) -> Result<Programs, Error> {
-    background(app, |root, _| programs(&tools::search_path(), root.get().ok().filter(|r| r.is_dir()).as_deref())).await
+    background(app, |root, _| {
+        let root = root.get().ok().filter(|r| r.is_dir());
+        programs(&tools::search_path(), root.as_deref(), tools::winget().as_deref())
+    })
+    .await
+}
+
+/// The question, the button that accepts and the one that does not, naming the program and where it comes from.
+fn install_question(language: &str, os: &str, what: Installable) -> Result<[&'static str; 3], Error> {
+    let question = match (language, os, what) {
+        ("it", "windows", Installable::Git) => {
+            "Installo Git con winget, il gestore di pacchetti di Windows (pacchetto Git.Git). Si apre una finestra in cui seguire l'installazione e accettare licenze e richieste di Windows. Continuo?"
+        }
+        ("it", "windows", Installable::Miktex) => {
+            "Installo MiKTeX con winget, il gestore di pacchetti di Windows (pacchetto MiKTeX.MiKTeX). Si apre una finestra in cui seguire l'installazione e accettare licenze e richieste di Windows. Continuo?"
+        }
+        ("it", "macos", Installable::Git) => {
+            "Installo Git con gli strumenti da riga di comando di Apple (Command Line Tools). Si apre la finestra di macOS in cui confermare e accettare la licenza. Continuo?"
+        }
+        ("en", "windows", Installable::Git) => {
+            "Git will be installed with winget, the package manager of Windows (package Git.Git). A window opens where you can follow the installation and accept licences and Windows prompts. Continue?"
+        }
+        ("en", "windows", Installable::Miktex) => {
+            "MiKTeX will be installed with winget, the package manager of Windows (package MiKTeX.MiKTeX). A window opens where you can follow the installation and accept licences and Windows prompts. Continue?"
+        }
+        ("en", "macos", Installable::Git) => {
+            "Git will be installed with Apple's Command Line Tools. A macOS window opens where you confirm and accept the licence. Continue?"
+        }
+        _ => return Err(Error::InstallFailed),
+    };
+    let [yes, no] = if language == "it" { ["Installa", "Annulla"] } else { ["Install", "Cancel"] };
+    Ok([question, yes, no])
+}
+
+/// Asked here, with words the web side cannot change. False if the user said no. Does not wait for the end.
+#[tauri::command(async)]
+fn install_program(window: WebviewWindow, program: Installable, language: &str) -> Result<bool, Error> {
+    let command = tools::installer(consts::OS, program, tools::winget().as_deref()).ok_or(Error::InstallFailed)?;
+    let [question, yes, no] = install_question(language, consts::OS, program)?.map(str::to_owned);
+    if !confirm(window, question, yes, no) {
+        return Ok(false);
+    }
+    tools::launch(command)?;
+    Ok(true)
 }
 
 /// The web side cannot choose the page.
@@ -1005,6 +1055,7 @@ pub fn run() {
             stop_compile,
             check_programs,
             open_setup_guide,
+            install_program,
             versions_status,
             save_version,
             list_versions,
@@ -1052,8 +1103,14 @@ mod tests {
 
     #[test]
     fn tells_the_programs_and_the_guide_as_the_web_side_expects() {
-        let found = programs(&[], None).unwrap();
-        let expected = serde_json::json!({"git": {"state": "missing", "version": null}, "miktex": {"state": "missing"}});
+        let found = programs(&[], None, None).unwrap();
+        // Without winget only macOS can install, and only Git.
+        let expected = serde_json::json!({
+            "git": {"state": "missing", "version": null, "installable": cfg!(target_os = "macos")},
+            "miktex": {"state": "missing", "installable": false},
+        });
+        let with = programs(&[], None, Some(Path::new("winget"))).unwrap();
+        assert_eq!((with.git.installable, with.miktex.installable), (!cfg!(target_os = "linux"), cfg!(windows)));
         // MacTeX is also looked for outside the search path.
         if !cfg!(target_os = "macos") {
             assert_eq!(serde_json::to_value(found).unwrap(), expected);
@@ -1061,6 +1118,18 @@ mod tests {
         assert!(setup_guide("it").unwrap().ends_with("/installa/"));
         assert!(setup_guide("en").unwrap().ends_with("/installa/en/"));
         assert!(setup_guide("https://example.com").is_err());
+    }
+
+    #[test]
+    fn asks_before_installing_and_names_what_and_from_where() {
+        for language in ["it", "en"] {
+            for (what, name) in [(Installable::Git, "Git.Git"), (Installable::Miktex, "MiKTeX.MiKTeX")] {
+                let [question, ..] = install_question(language, "windows", what).unwrap();
+                assert!(question.contains("winget") && question.contains(name));
+            }
+            assert!(install_question(language, "macos", Installable::Git).unwrap()[0].contains("Apple"));
+        }
+        assert!(install_question("fr", "windows", Installable::Git).is_err());
     }
 
     #[test]
