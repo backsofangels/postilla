@@ -1,0 +1,22 @@
+name: MacTeX check
+
+# A trial, not part of CI: it runs only on its branch or when asked.
+on:
+  push:
+    branches: [test/mactex]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mactex:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install MacTeX
+        run: brew install --cask mactex-no-gui
+      - run: bash scripts/mactex-test.sh
