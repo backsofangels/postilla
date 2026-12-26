@@ -80,7 +80,7 @@ L'interfaccia è in italiano e in inglese.
 
 ## Download
 
-Non ci sono pacchetti pronti da scaricare. Si costruiscono sul proprio computer con `npm run tauri build` (vedi [Compilare dai sorgenti](#compilare-dai-sorgenti)), sul sistema a cui sono destinati. I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+Non ci sono pacchetti pronti da scaricare. Per Windows c'è solo la versione portabile, senza installazione: `npm run tauri build -- --no-bundle` (vedi [Compilare dai sorgenti](#compilare-dai-sorgenti)) produce `src-tauri/target/release/postilla.exe`, da distribuire in uno zip con `LICENSE` e `THIRD-PARTY-LICENSES.txt`. I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
 
 ## Requisiti
 
