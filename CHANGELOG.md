@@ -1,8 +1,12 @@
 # Changelog
 
-## [Non rilasciato]
+## [0.9.2] - 2026-12-26
 
-- Puoi salvare il progetto aperto come modello personale e sceglierlo in «Nuovo progetto».
+È ancora un prototipo. Installazione, avvertenze e limiti noti sono quelli della [0.9.1](https://github.com/backsofangels/postilla/blob/main/CHANGELOG.md): i pacchetti non sono firmati, Git e MiKTeX si installano a parte, e su macOS e Linux Postilla non è ancora stata provata da una persona.
+
+## Aggiunto
+
+- Modelli personali: salvi il progetto aperto con «Salva come modello» e lo scegli in «Nuovo progetto», da dove lo puoi anche eliminare. Restano fuori i commenti, la cronologia delle versioni e i file di compilazione. Il limite è di 500 file o 50 MB.
 
 ## [0.9.1] - 2026-12-26
 
