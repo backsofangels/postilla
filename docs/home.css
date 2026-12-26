@@ -72,6 +72,8 @@ h1, h2, .marchio {
 h1 { font-size: clamp(2.1rem, 1.3rem + 3.6vw, 3.5rem); letter-spacing: -0.015em; margin: 0 0 1.25rem; }
 h2 { font-size: clamp(1.6rem, 1.3rem + 1.2vw, 2rem); margin: 0 0 1rem; }
 h3 { font-size: 1.0625rem; margin: 0; }
+section > .riga h3 { margin: 1.5rem 0 0.5rem; }
+pre { overflow-x: auto; }
 p, ul, ol, dl { margin: 0 0 1rem; }
 
 header.foglio { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-top: 1rem; padding-bottom: 1rem; }
