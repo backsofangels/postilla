@@ -20,12 +20,16 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 ## Stato del progetto
 
-Postilla è un prototipo, alla versione 0.1.1. Prima di usarlo conviene sapere che:
+Postilla è un prototipo, alla versione 0.9.0. Prima di usarlo conviene sapere che:
 
-- non ci sono pacchetti preparati in automatico; quelli costruiti dal codice non sono firmati e usano Git e LaTeX del computer;
-- è stato provato solo su Windows 11, anche se il codice prevede Linux e macOS;
-- accesso, condivisione, inviti, apertura di un progetto condiviso e sincronizzazione non sono ancora stati provati con GitHub, GitLab o un server in rete locale;
-- l'accesso dal browser non è ancora attivo: per ora si accede con una chiave personale.
+- i pacchetti non sono firmati e, per funzionare, usano Git e MiKTeX installati sul computer;
+- su Windows 11 è stato provato, nella versione portabile; macOS e Linux non sono ancora stati provati da una persona, anche se il codice li prevede;
+- l'accesso a GitHub è stato provato dal vero; GitLab no. Condivisione, inviti, apertura di un progetto condiviso, sincronizzazione e conflitti tra due persone reali non sono ancora stati provati;
+- tieni una copia del tuo lavoro: non affidare a Postilla l'unica copia di un testo;
+- dopo il sì alla creazione del PDF, il progetto può eseguire codice sul computer, e non c'è una sandbox. Apri solo progetti di cui ti fidi;
+- alcuni componenti di MiKTeX hanno vulnerabilità note che Postilla non può correggere.
+
+Il dettaglio è in [CHANGELOG.md](CHANGELOG.md), con avvertenze e limiti noti.
 
 ## Cosa fa
 
@@ -80,7 +84,13 @@ L'interfaccia è in italiano e in inglese.
 
 ## Download
 
-Non ci sono pacchetti pronti da scaricare. Per Windows c'è solo la versione portabile, senza installazione: `npm run tauri build -- --no-bundle` (vedi [Compilare dai sorgenti](#compilare-dai-sorgenti)) produce `src-tauri/target/release/postilla.exe`, da distribuire in uno zip con `LICENSE` e `THIRD-PARTY-LICENSES.txt`. I pacchetti non sono firmati: Windows e macOS mostrano un avviso al primo avvio.
+I pacchetti si scaricano dalla pagina delle [release](https://github.com/backsofangels/postilla/releases):
+
+- **Windows**: zip portabile con `postilla.exe`. Non c'è un programma di installazione: scompatta lo zip e avvia l'eseguibile.
+- **macOS**: file `.dmg`.
+- **Linux**: pacchetto `.deb` e `AppImage`.
+
+Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. Git e MiKTeX si installano a parte (vedi [Requisiti](#requisiti)). Per costruire il programma da sé, vedi [Compilare dai sorgenti](#compilare-dai-sorgenti).
 
 ## Requisiti
 
@@ -116,7 +126,7 @@ Dove non si è fatto l'accesso da Postilla, valgono gli accessi già configurati
 
 L'accesso serve per vedere l'elenco dei propri progetti, per condividerne uno su GitHub o GitLab e per invitare i colleghi. Richiede un account sul servizio e un indirizzo `https`.
 
-Per ora si usa una chiave personale, cioè un token: Postilla apre la pagina che la crea, già compilata, e la chiave si incolla nell'app. L'accesso dal browser con un codice è già scritto, ma resta spento finché Postilla non è registrata presso i due servizi. Se il computer non può conservare l'accesso, questo dura fino alla chiusura dell'app.
+L'accesso si fa dal browser, con un codice. Per GitHub è stato provato; per GitLab non ancora. In alternativa si usa una chiave personale (token): Postilla apre la pagina che la crea, già compilata, e la chiave si incolla nell'app. L'accesso a GitHub chiede lo scope `repo`, che dà accesso a tutti i repository dell'utente. Se il computer non può conservare l'accesso, questo dura fino alla chiusura dell'app.
 
 Sugli altri server, per esempio uno in rete locale senza GitLab, gli accessi li dà chi li gestisce.
 
@@ -173,12 +183,24 @@ L'ultimo comando richiede MiKTeX.
 
 ### Controlli automatici
 
-A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux (workflow [CI](.github/workflows/ci.yml)). Non prepara pacchetti.
+A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux (workflow [CI](.github/workflows/ci.yml)). Un tag di versione avvia i workflow di build per Windows, Linux e macOS.
 
-## Prossimi passi
+## Roadmap
 
-- Varianti di un articolo
-- Accesso dal browser, con la registrazione di Postilla presso GitHub e GitLab
+Verso la 1.0.0:
+
+- prova con due persone reali: condivisione, inviti, sincronizzazione e conflitti;
+- verifica reale dell'accesso a GitLab;
+- prova su macOS e Linux da parte di una persona;
+- controllo completo a mano dei pacchetti.
+
+Dopo la 1.0.0:
+
+- riordino del menu, con un menu "Progetto";
+- nome ed email modificabili;
+- rapporto diagnostico, da creare su richiesta;
+- firma dei pacchetti;
+- sandbox per la compilazione.
 
 Le tappe già concluse sono in [`docs/PRIMO-PROTOTIPO.md`](docs/PRIMO-PROTOTIPO.md).
 

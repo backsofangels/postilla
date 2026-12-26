@@ -26,8 +26,8 @@
           </p>
         </div>
         <div class="nota" role="note">
-          <strong>Still in development</strong>
-          <p>This is a prototype. There is no release to download: for now you can only <a href="https://github.com/backsofangels/postilla#compilare-dai-sorgenti">build it from source</a> (instructions in Italian).</p>
+          <strong>Version 0.9.0, a prototype</strong>
+          <p>Download it from the <a href="https://github.com/backsofangels/postilla/releases">GitHub releases</a>. On Windows there is a portable version, with no installation. No package is signed.</p>
         </div>
       </div>
 
@@ -82,7 +82,7 @@
           </div>
           <div class="nota" role="note">
             <strong>Not yet tried for real</strong>
-            <p>Signing in, sharing, invitations, opening a shared project and syncing have not yet been tried with GitHub, GitLab or a server on a local network. Do not trust Postilla with the only copy of your work.</p>
+            <p>Signing in to GitHub has been tried; GitLab not yet. Sharing, invitations, opening a shared project, syncing and conflicts between two real people have not yet been tried. Do not trust Postilla with the only copy of your work.</p>
           </div>
         </div>
       </section>
@@ -92,10 +92,10 @@
           <div>
             <h2 id="need">What you need</h2>
             <ul>
-              <li><strong>Windows.</strong> Postilla has been tried only on Windows 11. It has never been tried on macOS or Linux.</li>
+              <li><strong>Windows.</strong> Postilla has been tried on Windows 11, in the portable version. macOS and Linux have not yet been tried by a person.</li>
               <li><strong>Git</strong> 2.41 or later, for versions and syncing. Installed separately.</li>
-              <li><strong>MiKTeX</strong>, for the PDF. Installed separately; TeX Live and Tectonic are not supported.</li>
-              <li><strong>To share:</strong> a GitHub or GitLab account, or access to a Git server. On GitHub and GitLab you sign in, for now, with a personal key (token), which Postilla helps you create.</li>
+              <li><strong>MiKTeX</strong>, for the PDF. Installed separately; TeX Live, MacTeX and Tectonic are not supported.</li>
+              <li><strong>To share:</strong> a GitHub or GitLab account, or access to a Git server. You sign in from the browser; alternatively you use a personal key (token), which Postilla helps you create.</li>
             </ul>
             <p><a href="../installa/en/">How to install Git and MiKTeX, step by step</a></p>
           </div>
@@ -106,17 +106,41 @@
         <div class="riga">
           <div>
             <h2 id="status">Where it stands</h2>
-            <p>Postilla is a prototype, at version 0.1.1.</p>
+            <p>Postilla is a prototype, at version 0.9.0. Details are in the <a href="https://github.com/backsofangels/postilla/blob/main/CHANGELOG.md">changelog</a>.</p>
             <ul>
-              <li>There are no ready-made packages to download. Packages you build from the code are not signed, so the system warns you at first launch.</li>
-              <li>GitHub and GitLab have not yet been tried for real, and signing in from the browser is not active.</li>
+              <li>Packages are on the <a href="https://github.com/backsofangels/postilla/releases">releases</a> page: Windows (portable zip, no installation), macOS (dmg), Linux (deb and AppImage). None is signed, so the system warns you at first launch.</li>
+              <li>macOS and Linux have not yet been tried by a person.</li>
+              <li>Signing in to GitHub has been tried; GitLab not yet. On GitHub sign-in asks for the <code>repo</code> scope, which means access to all your repositories.</li>
               <li>The names of version and comment authors are not verified: anyone who writes to the repository can use any name.</li>
             </ul>
-            <p><span class="segno">Open only projects and folders from people you trust.</span></p>
+            <p><span class="segno">Keep a copy of your work. Open only projects and folders from people you trust.</span></p>
           </div>
           <div class="nota" role="note">
             <strong>Why trust matters</strong>
-            <p>Before creating the PDF, Postilla asks for permission. If you say yes, the project can run code on your computer: the question does not check what it will do. A <code>.git</code> folder received from others can also make Windows contact a server.</p>
+            <p>Before creating the PDF, Postilla asks for permission. If you say yes, the project can run code on your computer, and there is no sandbox: the question does not check what it will do. A <code>.git</code> folder received from others can also make Windows contact a server. Some MiKTeX components have known vulnerabilities that Postilla cannot fix.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="roadmap">
+        <div class="riga">
+          <div>
+            <h2 id="roadmap">Roadmap</h2>
+            <p><strong>Towards 1.0.0:</strong></p>
+            <ul>
+              <li>a test with two real people: sharing, invitations, syncing and conflicts;</li>
+              <li>a real check of signing in to GitLab;</li>
+              <li>a test on macOS and Linux by a person;</li>
+              <li>a full manual check of the packages.</li>
+            </ul>
+            <p><strong>Later:</strong></p>
+            <ul>
+              <li>menu reorganisation, with a "Project" menu;</li>
+              <li>editable name and email;</li>
+              <li>a diagnostic report, created on request;</li>
+              <li>package signing;</li>
+              <li>a sandbox for compiling.</li>
+            </ul>
           </div>
         </div>
       </section>
