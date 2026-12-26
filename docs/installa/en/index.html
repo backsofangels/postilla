@@ -14,6 +14,8 @@
       h3 { font-size: 1.15rem; }
       h2 { margin-top: 40px; }
       code { overflow-wrap: anywhere; }
+      pre { overflow-x: auto; }
+      pre code { overflow-wrap: normal; }
     </style>
   </head>
   <body>
@@ -23,10 +25,12 @@
     <ul>
       <li><a href="#windows">Windows</a></li>
       <li><a href="#macos">macOS</a></li>
+      <li><a href="#linux">Linux</a></li>
       <li><a href="#problemi">If something is wrong</a></li>
     </ul>
 
     <h2 id="windows">Windows</h2>
+    <p>If "Settings" &gt; "Programs" shows an "Install" (or "Update") button, you can start from there: follow the window that opens, then press "Check again". Otherwise follow these steps.</p>
     <h3>Git</h3>
     <ol>
       <li>Download the installer from <a href="https://git-scm.com/">git-scm.com</a>.</li>
@@ -55,6 +59,24 @@
       <li>Install it for the current user, with "Install missing packages on the fly: Yes".</li>
       <li>Open MiKTeX Console and check for updates.</li>
     </ol>
+    <p>Then go back to Postilla, open "Settings" > "Programs" and press "Check again".</p>
+
+    <h2 id="linux">Linux</h2>
+    <p><strong>These steps have not been tested yet.</strong></p>
+    <h3>Git</h3>
+    <p>On Debian and Ubuntu:</p>
+    <pre><code>sudo apt update
+sudo apt install git</code></pre>
+    <p>On Fedora:</p>
+    <pre><code>sudo dnf install git</code></pre>
+    <p>Then check the version: you need 2.41 or later.</p>
+    <pre><code>git --version</code></pre>
+    <p>Ubuntu 22.04 and Debian 12 ship an older version: you need a newer source. On Ubuntu only, you can use the git-core PPA:</p>
+    <pre><code>sudo add-apt-repository ppa:git-core/ppa
+sudo apt update
+sudo apt install git</code></pre>
+    <h3>MiKTeX</h3>
+    <p>Follow the instructions for your distribution at <a href="https://miktex.org/download">miktex.org/download</a>, which explains how to add MiKTeX's own repository. Then open MiKTeX Console and check for updates.</p>
     <p>Then go back to Postilla, open "Settings" > "Programs" and press "Check again".</p>
 
     <h2 id="problemi">If something is wrong</h2>

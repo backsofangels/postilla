@@ -69,6 +69,8 @@ pub enum Error {
     TooMany,
     /// An answer nobody expected.
     Service,
+    /// The installer of the system could not be started.
+    InstallFailed,
     Io,
 }
 
