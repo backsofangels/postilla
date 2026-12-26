@@ -71,7 +71,7 @@ info "texbin is $(cd "$TEXBIN" && pwd -P)"
 accented='Tesi perché no'
 decomposed="$(printf 'Tesi perche\314\201 scomposta')"
 
-for name in "$accented" "$decomposed"; do
+for name in senza-accenti "$accented" "$decomposed"; do
   for engine in pdflatex xelatex; do
     label="$engine, $name"
     new "$name/$engine"
@@ -93,6 +93,7 @@ for name in "$accented" "$decomposed"; do
     latex $engine
     tool "$TEXBIN" biber --input-directory "$out" --output-directory "$out" $JOB
     check "$label: biber" grep -q Rossi "$out/$JOB.bbl"
+    grep -q Rossi "$out/$JOB.bbl" 2>/dev/null || tail -n 15 "$out/biber.txt" | sed 's/^/      biber: /'
 
     rm -f "$out"/$JOB.*
     doc '\usepackage{makeidx}\makeindex' 'parola\index{parola}\printindex'
