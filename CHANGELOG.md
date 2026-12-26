@@ -49,7 +49,7 @@ Pacchetti e sorgenti: <https://github.com/backsofangels/postilla/releases>
 
 ### Versioni e collaborazione
 
-- Accesso a GitHub, GitLab.com e ad altri server GitLab, senza usare il terminale. Su GitHub e GitLab si può usare una chiave personale; l'accesso dal browser è previsto per GitHub.
+- Accesso a GitHub, GitLab.com e ad altri server GitLab, senza usare il terminale. Su GitHub e GitLab.com si entra dal browser oppure con una chiave personale.
 - Apertura di un progetto condiviso dall'elenco dei propri progetti o dal suo indirizzo.
 - Condivisione di un progetto che è solo sul proprio computer: su GitHub o GitLab Postilla crea un progetto privato; su un altro server usa un repository vuoto già esistente.
 - Inviti ai colleghi su GitHub e GitLab, con un messaggio pronto da inviare.
