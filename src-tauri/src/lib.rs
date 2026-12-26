@@ -490,7 +490,10 @@ struct MiktexProgram {
 
 /// Looked up again every time: the user may have just installed them.
 fn programs(folders: &[PathBuf], root: Option<&Path>, winget: Option<&Path>) -> Result<Programs, Error> {
-    let installable = |what, state| state != "ready" && tools::installer(consts::OS, what, winget).is_some();
+    // xcode-select only adds tools that are not there at all: it cannot update an old or broken Git.
+    let installable = |what, state| {
+        state != "ready" && (consts::OS != "macos" || state == "missing") && tools::installer(consts::OS, what, winget).is_some()
+    };
     let (state, version) = match versions::find_git(folders, root, |command| Ok(tools::quiet(command).output()?))? {
         versions::Git::Ready(_, _, version) => ("ready", Some(version)),
         versions::Git::Old(version) => ("old", Some(version)),
