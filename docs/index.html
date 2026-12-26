@@ -26,8 +26,8 @@
           </p>
         </div>
         <div class="nota" role="note">
-          <strong>Ancora in sviluppo</strong>
-          <p>È un prototipo. Non c'è una versione da scaricare: per ora si può solo <a href="https://github.com/backsofangels/postilla#compilare-dai-sorgenti">compilare dai sorgenti</a>.</p>
+          <strong>Versione 0.9.0, un prototipo</strong>
+          <p>Si scarica dalle <a href="https://github.com/backsofangels/postilla/releases">release su GitHub</a>. Su Windows c'è la versione portabile, senza installazione. Nessun pacchetto è firmato.</p>
         </div>
       </div>
 
@@ -92,10 +92,10 @@
           <div>
             <h2 id="serve">Che cosa serve</h2>
             <ul>
-              <li><strong>Windows.</strong> Postilla è stata provata solo su Windows 11. Su macOS e Linux non è mai stata provata.</li>
+              <li><strong>Windows.</strong> Postilla è stata provata su Windows 11, nella versione portabile. macOS e Linux non sono ancora stati provati da una persona.</li>
               <li><strong>Git</strong> 2.41 o successivo, per versioni e sincronizzazione. Si installa a parte.</li>
-              <li><strong>MiKTeX</strong>, per il PDF. Si installa a parte; TeX Live e Tectonic non sono supportati.</li>
-              <li><strong>Per condividere:</strong> un account GitHub o GitLab, oppure l'accesso a un server Git. Su GitHub e GitLab si entra per ora con una chiave personale (token), che Postilla ti aiuta a creare.</li>
+              <li><strong>MiKTeX</strong>, per il PDF. Si installa a parte; TeX Live, MacTeX e Tectonic non sono supportati.</li>
+              <li><strong>Per condividere:</strong> un account GitHub o GitLab, oppure l'accesso a un server Git. L'accesso si fa dal browser; in alternativa si usa una chiave personale (token), che Postilla ti aiuta a creare.</li>
             </ul>
             <p><a href="installa/">Come installare Git e MiKTeX, passo per passo</a></p>
           </div>
@@ -106,17 +106,41 @@
         <div class="riga">
           <div>
             <h2 id="stato">A che punto è</h2>
-            <p>Postilla è un prototipo, alla versione 0.1.1.</p>
+            <p>Postilla è un prototipo, alla versione 0.9.0. Il dettaglio è nel <a href="https://github.com/backsofangels/postilla/blob/main/CHANGELOG.md">changelog</a>.</p>
             <ul>
-              <li>Non ci sono pacchetti pronti da scaricare. Quelli costruiti dal codice non sono firmati, quindi il sistema mostra un avviso al primo avvio.</li>
-              <li>GitHub e GitLab non sono ancora stati provati dal vero, e l'accesso dal browser non è attivo.</li>
+              <li>I pacchetti si scaricano dalle <a href="https://github.com/backsofangels/postilla/releases">release</a>: Windows (zip portabile, senza installazione), macOS (dmg), Linux (deb e AppImage). Nessuno è firmato, quindi il sistema mostra un avviso al primo avvio.</li>
+              <li>Su macOS e Linux non è ancora stato provato da una persona.</li>
+              <li>L'accesso a GitHub è stato provato; a GitLab non ancora. Su GitHub l'accesso chiede lo scope <code>repo</code>, cioè l'accesso a tutti i tuoi repository.</li>
               <li>I nomi degli autori di versioni e commenti non sono verificati: chi scrive nel repository può usare qualsiasi nome.</li>
             </ul>
-            <p><span class="segno">Apri solo progetti e cartelle di persone di cui ti fidi.</span></p>
+            <p><span class="segno">Tieni una copia del tuo lavoro. Apri solo progetti e cartelle di persone di cui ti fidi.</span></p>
           </div>
           <div class="nota" role="note">
             <strong>Perché conta di chi ti fidi</strong>
-            <p>Prima di creare il PDF, Postilla chiede il permesso. Se dici di sì, il progetto può eseguire codice sul tuo computer: la domanda non controlla che cosa farà. Anche la cartella <code>.git</code> ricevuta da altri può far contattare un server a Windows.</p>
+            <p>Prima di creare il PDF, Postilla chiede il permesso. Se dici di sì, il progetto può eseguire codice sul tuo computer, e non c'è una sandbox: la domanda non controlla che cosa farà. Anche la cartella <code>.git</code> ricevuta da altri può far contattare un server a Windows. Alcuni componenti di MiKTeX hanno vulnerabilità note che Postilla non può correggere.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="roadmap">
+        <div class="riga">
+          <div>
+            <h2 id="roadmap">Roadmap</h2>
+            <p><strong>Verso la 1.0.0:</strong></p>
+            <ul>
+              <li>prova con due persone reali: condivisione, inviti, sincronizzazione e conflitti;</li>
+              <li>verifica reale dell'accesso a GitLab;</li>
+              <li>prova su macOS e Linux da parte di una persona;</li>
+              <li>controllo completo a mano dei pacchetti.</li>
+            </ul>
+            <p><strong>Dopo:</strong></p>
+            <ul>
+              <li>riordino del menu, con un menu "Progetto";</li>
+              <li>nome ed email modificabili;</li>
+              <li>rapporto diagnostico, da creare su richiesta;</li>
+              <li>firma dei pacchetti;</li>
+              <li>sandbox per la compilazione.</li>
+            </ul>
           </div>
         </div>
       </section>
