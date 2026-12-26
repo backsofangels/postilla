@@ -1,0 +1,11 @@
+Postilla
+
+ITALIANO
+1. Estrai tutta la cartella, poi apri postilla.exe. Non avviarlo da dentro il file zip.
+2. Il programma non è firmato. Se Windows SmartScreen lo blocca: "Ulteriori informazioni" > "Esegui comunque".
+3. Servono Git e MiKTeX, da installare a parte: https://backsofangels.github.io/postilla/installa/
+
+ENGLISH
+1. Extract the whole folder, then run postilla.exe. Do not run it from inside the zip file.
+2. The program is not signed. If Windows SmartScreen blocks it: "More info" > "Run anyway".
+3. It needs Git and MiKTeX, installed separately: https://backsofangels.github.io/postilla/installa/

@@ -1,0 +1,2 @@
+# Also checked out on Windows, where sh cannot read CRLF.
+*.sh text eol=lf
