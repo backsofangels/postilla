@@ -19,7 +19,7 @@ use crate::versions::clean;
 /// Public names of Postilla on the two services, from the page where its owner registers it. While they
 /// are empty, people sign in with a key.
 const GITHUB_CLIENT: &str = "Ov23liseOWQIL7Pc06mz";
-const GITLAB_CLIENT: &str = "";
+const GITLAB_CLIENT: &str = "680c14e80b3173852e56016fa7a08f9508595ea16cf4072dfbdd0e29680f7a7b";
 
 /// A token that ends within this time could end during an exchange.
 const MARGIN: u64 = 300;

@@ -15,5 +15,6 @@ src-tauri/target/
 *.md
 !/README.md
 !/PRODUCT.md
+!/CHANGELOG.md
 !/docs/*.md
 !/design/LEGGIMI.md
