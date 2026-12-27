@@ -21,7 +21,8 @@ check() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
 # new <name>: a project and its build folder.
 new() {
   proj="$WORK/$1"
-  out="$WORK/cache/$1"
+  # As in the app (compile.rs): a hash, so the project name never reaches the output path.
+  out="$WORK/cache/build/$(printf %s "$1" | shasum | cut -c1-16)"
   mkdir -p "$proj" "$out"
 }
 
