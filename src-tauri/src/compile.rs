@@ -1044,6 +1044,7 @@ mod tests {
         }
         // Not from the search path, and not from the project.
         assert_eq!(find_engine(std::slice::from_ref(&mactex), "linux", &mactex, None), None);
+        assert_eq!(find_engine(std::slice::from_ref(&mactex), "macos", &installed.join("nothing"), None), None);
         assert_eq!(found("macos", &root.join(bin("2026"))), None);
         assert_eq!(miktex_state(&[], "macos", &installed.join("nothing"), None), ("missing", "either"));
         assert_eq!(miktex_state(&[], "macos", &mactex, Some(&root)), ("ready", "mactex"));
@@ -1052,8 +1053,15 @@ mod tests {
 
         let args = |command: Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         for (folder, is_miktex) in [(mactex, false), (miktex, true)] {
-            let job = job(&root, &installed.join("out"));
-            let job = Job { bin: folder, ..job };
+            // Not `job`, which needs a real MiKTeX.
+            let job = Job {
+                root: &root,
+                bin: folder,
+                path: OsString::new(),
+                folder: root.clone(),
+                name: "main.tex".into(),
+                out: installed.join("out"),
+            };
             for latex in ["pdflatex", "xelatex", "lualatex"] {
                 let said = args(latex_command(&job, latex));
                 assert_eq!(said.iter().any(|a| a == "--enable-installer"), is_miktex, "{said:?}");
