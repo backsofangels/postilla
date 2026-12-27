@@ -12,6 +12,8 @@ export function t(key: Key, values: Record<string, string> = {}): string {
 
 /** Turns an error code from Rust into a sentence. */
 export function explain(error: unknown): string {
-  const key = `error.${error}`;
+  // The webview of macOS is the only one that says "Macintosh", and only there MacTeX counts.
+  const mac = error === "no_engine" && navigator.userAgent.includes("Macintosh");
+  const key = mac ? "error.no_engine_mac" : `error.${error}`;
   return key in strings ? t(key as Key) : t("error.io");
 }

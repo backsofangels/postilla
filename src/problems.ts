@@ -73,6 +73,7 @@ export function findProblems(log: string): Problem[] {
     lines[bare] = `${file}:${line}: ${lines[bare]}`;
   }
 
+  const texLive = lines.some((l) => l.startsWith("This is ") && l.includes("(TeX Live "));
   lines.forEach((text, index) => {
     const found = LOCATED.exec(text);
     if (!found) return;
@@ -89,6 +90,8 @@ export function findProblems(log: string): Problem[] {
       name = /(\\(?:[A-Za-z@]+|.))\s*$/.exec(source)?.[1] ?? "";
       if (!name) key = "tex.other";
     }
+    // Only MiKTeX fetches packages by itself.
+    if (key === "tex.packageMissing" && texLive) key = "tex.packageMissingMac";
     if (key === "tex.notClosed") at = Number(/on input line (\d+)/.exec(original)?.[1]);
     let file = found[1].replace(/\\/g, "/").replace(/^\.\//, "");
     // Errors on one line are nearly always the same mistake.

@@ -1,7 +1,8 @@
-//! Turns the article into a PDF with the programs of the MiKTeX installed on the computer.
+//! Turns the article into a PDF with the programs of the MiKTeX installed on the computer, or on
+//! macOS, without it, with those of MacTeX.
 
 use std::collections::BTreeMap;
-use std::env;
+use std::env::{self, consts};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -18,6 +19,9 @@ use crate::project::{Error, MAX_BYTES, read_bounded, relative, resolve, walk};
 use crate::synctex::{self, Place};
 use crate::tools::{Runner, inside, plain, program, search_path};
 
+/// The only place MacTeX is taken from: a TeX Live on the search path does not compile.
+pub const MACTEX: &str = "/Library/TeX/texbin";
+const OLDEST_TEXLIVE: u16 = 2023;
 const LUALATEX_SETTING: &str = "lualatex";
 const MAX_PASSES: usize = 5;
 /// The files LaTeX writes for its own next pass.
@@ -81,27 +85,53 @@ fn find_miktex(folders: &[PathBuf], root: Option<&Path>) -> Option<PathBuf> {
     folders.iter().find(usable).cloned()
 }
 
+/// The folder whose programs compile: MiKTeX, or on macOS without it a MacTeX recent enough.
+/// `os` is `env::consts::OS` and `mactex` is `MACTEX`.
+fn find_engine(folders: &[PathBuf], os: &str, mactex: &Path, root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(miktex) = find_miktex(folders, root) {
+        return Some(miktex);
+    }
+    let root = match root {
+        Some(root) => Some(root.canonicalize().ok()?),
+        None => None,
+    };
+    let usable = os == "macos" && recent_texlive(mactex) && runnable(mactex, "pdflatex", root.as_deref());
+    usable.then(|| mactex.to_owned())
+}
+
+/// Told without starting anything, by where `folder` really is: `.../texlive/2026/bin/<platform>`.
+fn recent_texlive(folder: &Path) -> bool {
+    let Ok(real) = folder.canonicalize() else {
+        return false;
+    };
+    let mut parts = real.components().rev().skip(1).map(|part| part.as_os_str().to_str());
+    let [bin, year, texlive] = std::array::from_fn(|_| parts.next().flatten());
+    let year = year.filter(|y| y.len() == 4).and_then(|y| y.parse::<u16>().ok());
+    bin == Some("bin") && texlive == Some("texlive") && year.is_some_and(|y| y >= OLDEST_TEXLIVE)
+}
+
 /// There, and not part of the project. `root` is canonical.
 fn runnable(folder: &Path, name: &str, root: Option<&Path>) -> bool {
     let file = program(folder, name);
     file.is_file() && root.is_none_or(|root| !inside(&file, root))
 }
 
-/// "ready", "other" for a LaTeX that is not MiKTeX, or "missing". Nothing is started.
-pub fn miktex_state(folders: &[PathBuf], root: Option<&Path>) -> &'static str {
-    if find_miktex(folders, root).is_some() {
-        return "ready";
+/// The state, "ready", "other" for a LaTeX that does not compile, or "missing", and the name of the
+/// LaTeX it is about: "miktex", "mactex" or, on macOS with neither, "either". Nothing is started.
+pub fn miktex_state(folders: &[PathBuf], os: &str, mactex: &Path, root: Option<&Path>) -> (&'static str, &'static str) {
+    if let Some(bin) = find_engine(folders, os, mactex, root) {
+        return ("ready", if is_miktex(&bin) { "miktex" } else { "mactex" });
     }
     // Apps started from the Finder do not have MacTeX on their PATH.
-    let mactex = cfg!(target_os = "macos").then(|| PathBuf::from("/Library/TeX/texbin"));
+    let mactex = (os == "macos").then(|| mactex.to_owned());
     let root = root.and_then(|root| root.canonicalize().ok());
     let other = folders.iter().chain(&mactex).any(|folder| {
         folder.is_absolute() && !is_miktex(folder) && runnable(folder, "pdflatex", root.as_deref())
     });
-    if other { "other" } else { "missing" }
+    (if other { "other" } else { "missing" }, if os == "macos" { "either" } else { "miktex" })
 }
 
-/// Where MiKTeX looks for the programs it starts by name: its own folder first.
+/// Where the programs look for those they start by name: their own folder first.
 fn child_path(bin: &Path, folders: &[PathBuf], root: &Path) -> Vec<PathBuf> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     // On Windows a TeX folder holds nothing else, so another distribution is left out entirely:
@@ -342,7 +372,7 @@ fn synctex_file(root: &Path, folder: &Path, name: &str) -> Option<PathBuf> {
 /// Where a document is and where its build files go: never inside the user's project.
 struct Job<'a> {
     root: &'a Path,
-    /// The MiKTeX folder that every program comes from.
+    /// The folder of MiKTeX or MacTeX that every program comes from.
     bin: PathBuf,
     /// The search path those programs get.
     path: OsString,
@@ -379,7 +409,7 @@ impl Compiler {
         let _turn = self.turn.lock().unwrap();
         self.process.start();
         let main = find_main(root, path, shown)?;
-        let bin = find_miktex(folders, Some(root)).ok_or(Error::NoEngine)?;
+        let bin = find_engine(folders, consts::OS, Path::new(MACTEX), Some(root)).ok_or(Error::NoEngine)?;
         let requested = requested_program(&source(&main));
         // LuaLaTeX lets a document run code. Compiling a project runs what it says, so before the
         // yes of the user nothing starts.
@@ -479,7 +509,6 @@ impl Compiler {
         job: &Job,
         latex: &'static str,
     ) -> Result<(bool, Option<&'static str>, String), Error> {
-        let bin = &job.bin;
         let file = |extension: &str| job.out.join(format!("{OUTPUT}.{extension}"));
         let mut before = fingerprint(&job.out);
         let mut missing_tool = None;
@@ -487,19 +516,7 @@ impl Compiler {
         let mut cleaned = false;
         for _ in 0..MAX_PASSES {
             let started = SystemTime::now();
-            let mut command = Command::new(program(bin, latex));
-            // Lets MiKTeX fetch missing packages by itself.
-            command.arg("--enable-installer");
-            // Always said, so no setting of the computer lets a document start a program. That also keeps
-            // EPS figures from being converted: the Ghostscript of MiKTeX is vulnerable.
-            command.arg("--disable-write18");
-            command.args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]);
-            // XeTeX would start the PDF driver by itself, see `run_driver`.
-            if latex == "xelatex" {
-                command.arg("-no-pdf");
-            }
-            command.arg(format!("-jobname={OUTPUT}"));
-            command.arg(joined("-output-directory=", &job.out)).arg(&job.name).current_dir(&job.folder);
+            let mut command = latex_command(job, latex);
             ok = match self.run(&mut command, job) {
                 Err(Error::Missing) => return Ok((false, Some(latex), String::new())),
                 result => result?.status.success(),
@@ -589,10 +606,32 @@ impl Compiler {
     }
 }
 
+/// One pass of LaTeX.
+fn latex_command(job: &Job, latex: &str) -> Command {
+    let mut command = Command::new(program(&job.bin, latex));
+    // Lets MiKTeX fetch missing packages by itself. TeX Live does not know the option.
+    if is_miktex(&job.bin) {
+        command.arg("--enable-installer");
+    }
+    // Always said, so no setting of the computer lets a document start a program. That also keeps
+    // EPS figures from being converted: the Ghostscript of MiKTeX is vulnerable.
+    command.arg("--disable-write18");
+    command.args(["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]);
+    // XeTeX would start the PDF driver by itself, see `run_driver`.
+    if latex == "xelatex" {
+        command.arg("-no-pdf");
+    }
+    command.arg(format!("-jobname={OUTPUT}"));
+    command.arg(joined("-output-directory=", &job.out)).arg(&job.name).current_dir(&job.folder);
+    command
+}
+
 /// Turns what XeTeX wrote into the PDF, with the converter chosen by Postilla and by its full path.
 fn driver(job: &Job) -> Command {
     let mut command = Command::new(program(&job.bin, "xdvipdfmx"));
-    command.arg("--miktex-enable-installer");
+    if is_miktex(&job.bin) {
+        command.arg("--miktex-enable-installer");
+    }
     // The command that would turn PostScript into PDF does not exist, and it is said here so that
     // no configuration file can choose another one.
     command.args(["-E", "-D", "\"/postilla-disabled/ghostscript\""]);
@@ -965,16 +1004,65 @@ mod tests {
         let relative = PathBuf::from("tools");
         let folders = [relative.clone(), root.join("tools"), root.join("tools/../tools"), other.clone(), real.clone()];
         assert_eq!(find_miktex(&folders, Some(&root)), Some(real.clone()));
-        assert_eq!(miktex_state(&folders, Some(&root)), "ready");
-        assert_eq!(miktex_state(&folders[..4], Some(&root)), "other");
-        assert_eq!(miktex_state(&folders[..3], Some(&root)), "missing");
-        assert_eq!(miktex_state(&[real.clone()], None), "ready");
-        assert_eq!(miktex_state(&[other.clone()], None), "other");
-        assert_eq!(miktex_state(&[], None), "missing");
+        let state = |folders: &[PathBuf], root| miktex_state(folders, "windows", &other, root).0;
+        assert_eq!(state(&folders, Some(&root)), "ready");
+        assert_eq!(state(&folders[..4], Some(&root)), "other");
+        assert_eq!(state(&folders[..3], Some(&root)), "missing");
+        assert_eq!(state(&[real.clone()], None), "ready");
+        assert_eq!(state(&[other.clone()], None), "other");
+        assert_eq!(state(&[], None), "missing");
         assert_eq!(find_miktex(&folders[..4], Some(&root)), None);
         let path = child_path(&real, &folders, &root);
-        let expected = if cfg!(windows) { vec![real.clone(), real] } else { vec![real.clone(), other, real] };
+        let expected = if cfg!(windows) { vec![real.clone(), real] } else { vec![real.clone(), other.clone(), real] };
         assert_eq!(path, expected);
+    }
+
+    /// Empty files stand for the programs: nothing here is started.
+    #[test]
+    fn takes_mactex_only_on_macos_without_miktex_and_recent_enough() {
+        let bin = |year: &str| format!("texlive/{year}/bin/universal-darwin");
+        let layouts = [bin("2022"), bin("2023"), bin("2026"), bin("2026basic"), "plain/bin".into(), "miktex".into()];
+        let mut files: Vec<_> = layouts.iter().map(|folder| format!("{folder}/pdflatex{EXE_SUFFIX}")).collect();
+        files.extend(["miktex", "initexmf"].map(|n| format!("miktex/{n}{EXE_SUFFIX}")));
+        let files: Vec<_> = files.iter().map(|f| (f.as_str(), "")).collect();
+        let (_temp, installed) = project(&files);
+        let (_temp2, root) = project(&files);
+        let (mactex, miktex) = (installed.join(bin("2026")), installed.join("miktex"));
+        let found = |os, mactex: &Path| find_engine(&[], os, mactex, Some(&root));
+
+        for year in ["2023", "2026"] {
+            assert_eq!(found("macos", &installed.join(bin(year))), Some(installed.join(bin(year))));
+        }
+        for folder in [bin("2022"), bin("2026basic"), "plain/bin".into()] {
+            let folder = installed.join(folder);
+            assert_eq!(found("macos", &folder), None, "{folder:?}");
+            assert_eq!(miktex_state(&[], "macos", &folder, None), ("other", "either"));
+        }
+        for os in ["windows", "linux"] {
+            assert_eq!(found(os, &mactex), None);
+            assert_eq!(miktex_state(&[], os, &mactex, None), ("missing", "miktex"));
+        }
+        // Not from the search path, and not from the project.
+        assert_eq!(find_engine(std::slice::from_ref(&mactex), "linux", &mactex, None), None);
+        assert_eq!(found("macos", &root.join(bin("2026"))), None);
+        assert_eq!(miktex_state(&[], "macos", &installed.join("nothing"), None), ("missing", "either"));
+        assert_eq!(miktex_state(&[], "macos", &mactex, Some(&root)), ("ready", "mactex"));
+        assert_eq!(find_engine(std::slice::from_ref(&miktex), "macos", &mactex, Some(&root)), Some(miktex.clone()));
+        assert_eq!(miktex_state(std::slice::from_ref(&miktex), "macos", &mactex, None), ("ready", "miktex"));
+
+        let args = |command: Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        for (folder, is_miktex) in [(mactex, false), (miktex, true)] {
+            let job = job(&root, &installed.join("out"));
+            let job = Job { bin: folder, ..job };
+            for latex in ["pdflatex", "xelatex", "lualatex"] {
+                let said = args(latex_command(&job, latex));
+                assert_eq!(said.iter().any(|a| a == "--enable-installer"), is_miktex, "{said:?}");
+                assert!(said.iter().any(|a| a == "--disable-write18"), "{said:?}");
+            }
+            let said = args(driver(&job));
+            assert_eq!(said.iter().any(|a| a == "--miktex-enable-installer"), is_miktex, "{said:?}");
+            assert!(said.iter().any(|a| a == "-E"), "{said:?}");
+        }
     }
 
     const ARTICLE: &[(&str, &str)] = &[

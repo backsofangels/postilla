@@ -4,7 +4,7 @@ import { $ } from "./window";
 
 export interface Programs {
   git: { state: "ready" | "missing" | "old" | "broken"; version: string | null; installable: boolean };
-  miktex: { state: "ready" | "missing" | "other"; installable: boolean };
+  miktex: { state: "ready" | "missing" | "other"; latex: "miktex" | "mactex" | "either"; installable: boolean };
 }
 
 type Program = keyof Programs;
@@ -32,8 +32,16 @@ export function gitStatus({ state, version }: Programs["git"]) {
   return version ? t("programs.old", { version }) : t("programs.oldUnknown");
 }
 
-export const miktexStatus = ({ state }: Programs["miktex"]) =>
-  t(state === "ready" ? "programs.ready" : state === "missing" ? "programs.missing" : "programs.otherLatex");
+export function miktexStatus({ state, latex }: Programs["miktex"]) {
+  if (state === "ready") return t("programs.ready");
+  if (state === "missing") return t("programs.missing");
+  return t(latex === "either" ? "programs.otherLatexMac" : "programs.otherLatex");
+}
+
+export function latexName({ latex }: Programs["miktex"]) {
+  if (latex === "either") return t("programs.latexEither");
+  return latex === "mactex" ? "MacTeX" : "MiKTeX";
+}
 
 /** The label of the install button, or no button. */
 export function installLabel({ state, installable }: Programs[Program]): Key | undefined {
@@ -51,9 +59,9 @@ export function summary(now: Programs, before?: Programs): Key | undefined {
 
 /** The line of the start screen, or nothing. */
 export function missingLine({ git, miktex }: Programs) {
-  const names = [git.state === "ready" ? "" : "Git", miktex.state === "ready" ? "" : "MiKTeX"].filter(Boolean);
+  const names = [git.state === "ready" ? "" : "Git", miktex.state === "ready" ? "" : latexName(miktex)].filter(Boolean);
   if (!names.length) return "";
-  if (names.length === 2) return t("programs.startBoth");
+  if (names.length === 2) return t("programs.startBoth", { name: latexName(miktex) });
   const absent = (names[0] === "Git" ? git : miktex).state === "missing";
   return t(absent ? "programs.startMissing" : "programs.startNotReady", { name: names[0] });
 }
@@ -61,6 +69,7 @@ export function missingLine({ git, miktex }: Programs) {
 function show() {
   if (!last) return;
   const { git, miktex } = last;
+  $("programs-miktex-title").textContent = latexName(miktex);
   for (const [id, state, text] of [
     ["programs-git", git.state, gitStatus(git)],
     ["programs-miktex", miktex.state, miktexStatus(miktex)],
