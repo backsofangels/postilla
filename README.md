@@ -22,7 +22,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 Postilla è un prototipo, alla versione 0.9.2. Prima di usarlo conviene sapere che:
 
-- i pacchetti non sono firmati e, per funzionare, usano Git e MiKTeX installati sul computer;
+- i pacchetti non sono firmati e, per funzionare, usano Git e MiKTeX installati sul computer (su macOS, al posto di MiKTeX, va bene anche MacTeX: vedi [Requisiti](#requisiti));
 - su Windows 11 è stato provato, nella versione portabile; macOS e Linux non sono ancora stati provati da una persona, anche se il codice li prevede;
 - l'accesso a GitHub è stato provato dal vero; GitLab no. Condivisione, inviti, apertura di un progetto condiviso, sincronizzazione e conflitti tra due persone reali non sono ancora stati provati;
 - tieni una copia del tuo lavoro: non affidare a Postilla l'unica copia di un testo;
@@ -91,18 +91,21 @@ I pacchetti si scaricano dalla pagina delle [release](https://github.com/backsof
 - **macOS**: file `.dmg`.
 - **Linux**: pacchetto `.deb` e `AppImage`.
 
-Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. Git e MiKTeX si installano a parte (vedi [Requisiti](#requisiti)). Per costruire il programma da sé, vedi [Compilare dai sorgenti](#compilare-dai-sorgenti).
+Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. Git e MiKTeX (o, su macOS, MacTeX) si installano a parte (vedi [Requisiti](#requisiti)). Per costruire il programma da sé, vedi [Compilare dai sorgenti](#compilare-dai-sorgenti).
 
 ## Requisiti
 
 | Programma | A cosa serve | Note |
 |---|---|---|
 | [Git](https://git-scm.com/) 2.41 o successivo | Versioni e sincronizzazione | |
-| [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati |
+| [MiKTeX](https://miktex.org/download) | PDF | TeX Live e Tectonic non sono supportati, tranne MacTeX su macOS |
+| [MacTeX](https://tug.org/mactex/) 2023 o successivo | PDF, solo su macOS | Alternativa a MiKTeX, usata se MiKTeX non c'è |
 
 Per installarli c'è una [guida passo passo](https://backsofangels.github.io/postilla/installa/), anche [in inglese](https://backsofangels.github.io/postilla/installa/en/). Dentro Postilla, in "Impostazioni" > "Programmi", si vede che cosa è già pronto; dove è possibile c'è anche il pulsante "Installa" (o "Aggiorna"). Su Linux c'è solo la guida.
 
 Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
+
+Su macOS, se MiKTeX non c'è, Postilla usa MacTeX 2023 o successivo, preso solo da `/Library/TeX/texbin`. A differenza di MiKTeX, MacTeX non scarica da solo i pacchetti che mancano: si installano con TeX Live Utility. Con uno script, su un Mac automatico di GitHub con TeX Live 2026, sono state provate le opzioni con cui Postilla compila; l'app con MacTeX invece non è ancora stata provata. BasicTeX non basta.
 
 ## Compilare dai sorgenti
 

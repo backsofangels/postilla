@@ -33,6 +33,13 @@ test("warns about missing citations and references once each, when nothing else 
   ]);
 });
 
+test("does not promise that MacTeX fetches a missing package", () => {
+  const error = "./main.tex:2: LaTeX Error: File `inventato.sty' not found.";
+  const key = (banner: string) => findProblems(`${banner}\n${error}`)[0].key;
+  expect(key("This is pdfTeX, Version 3.14 (TeX Live 2026) (preloaded format=pdflatex)")).toBe("tex.packageMissingMac");
+  expect(key("This is pdfTeX, Version 3.14 (MiKTeX 25.4)")).toBe("tex.packageMissing");
+});
+
 test("finds the place of a missing package in the MiKTeX log", () => {
   const log = `! LaTeX Error: File \`inventato.sty' not found.
 
