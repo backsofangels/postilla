@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.3] - 2026-12-27
+
+Pre-release per provare MacTeX su un Mac. Installazione, avvertenze e limiti noti sono quelli della [0.9.1](https://github.com/backsofangels/postilla/blob/main/CHANGELOG.md).
+
+## Aggiunto
+
+- Su macOS, se MiKTeX non c'è, il PDF si può creare con MacTeX 2023 o successivo (BasicTeX non basta). MacTeX non scarica da solo i pacchetti che mancano. L'app con MacTeX non è ancora stata provata su un Mac.
+
 ## [0.9.2] - 2026-12-26
 
 È ancora un prototipo. Installazione, avvertenze e limiti noti sono quelli della [0.9.1](https://github.com/backsofangels/postilla/blob/main/CHANGELOG.md): i pacchetti non sono firmati, Git e MiKTeX si installano a parte, e su macOS e Linux Postilla non è ancora stata provata da una persona.

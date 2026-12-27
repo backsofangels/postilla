@@ -21,7 +21,7 @@
   <body>
     <p><a href="../">Postilla</a> · <a href="en/" hreflang="en" lang="en">English</a></p>
     <h1>Installare i programmi per Postilla</h1>
-    <p>Postilla usa due programmi gratuiti, da installare a parte: <strong>Git</strong> (versioni e sincronizzazione) e <strong>MiKTeX</strong> (PDF).</p>
+    <p>Postilla usa due programmi gratuiti, da installare a parte: <strong>Git</strong> (versioni e sincronizzazione) e <strong>MiKTeX</strong> (PDF). Su macOS, al posto di MiKTeX, va bene anche MacTeX.</p>
     <ul>
       <li><a href="#windows">Windows</a></li>
       <li><a href="#macos">macOS</a></li>
@@ -55,10 +55,16 @@
     </ol>
     <h3>MiKTeX</h3>
     <ol>
-      <li>Scarica MiKTeX da <a href="https://miktex.org/download">miktex.org/download</a>. Serve MiKTeX, non MacTeX.</li>
+      <li>Scarica MiKTeX da <a href="https://miktex.org/download">miktex.org/download</a>. Se hai già MacTeX, vedi più sotto.</li>
       <li>Installalo per l'utente attuale, con <span lang="en">"Install missing packages on the fly: Yes"</span>.</li>
       <li>Apri <span lang="en">MiKTeX Console</span> e cerca gli aggiornamenti.</li>
     </ol>
+    <h3>Oppure MacTeX</h3>
+    <p>Al posto di MiKTeX puoi usare <a href="https://tug.org/mactex/">MacTeX</a> 2023 o successivo, installato nel modo proposto (BasicTeX, la versione ridotta, non basta). Se ci sono tutti e due, Postilla usa MiKTeX.</p>
+    <ul>
+      <li>MacTeX non scarica da solo i pacchetti che mancano: si installano con <span lang="en">TeX Live Utility</span>, nella cartella TeX delle Applicazioni.</li>
+      <li>MacTeX non è ancora stato provato con Postilla su un Mac reale.</li>
+    </ul>
     <p>Poi torna in Postilla, apri "Impostazioni" > "Programmi" e premi "Ricontrolla".</p>
 
     <h2 id="linux">Linux</h2>
@@ -87,9 +93,9 @@ sudo apt install git</code></pre>
     <h3>Git non si avvia</h3>
     <p>Installalo di nuovo. Su macOS controlla nel Terminale che cosa risponde <code>git --version</code>.</p>
     <h3>Ho già un altro LaTeX</h3>
-    <p>TeX Live, MacTeX e Tectonic non sono supportati: installa anche MiKTeX.</p>
+    <p>TeX Live e Tectonic non sono supportati: installa anche MiKTeX. Su macOS basta MacTeX 2023 o successivo.</p>
     <h3>Il primo PDF è lento o non si crea</h3>
-    <p>MiKTeX scarica i pacchetti che mancano: serve la connessione. Apri <span lang="en">MiKTeX Console</span>, cerca gli aggiornamenti e riprova.</p>
+    <p>MiKTeX scarica i pacchetti che mancano: serve la connessione. Apri <span lang="en">MiKTeX Console</span>, cerca gli aggiornamenti e riprova. MacTeX invece non li scarica da solo: installali con <span lang="en">TeX Live Utility</span>.</p>
     <h3>Non riesco ancora</h3>
     <p>Scrivi una <a href="https://github.com/backsofangels/postilla/issues">segnalazione</a>, con il testo del messaggio che vedi.</p>
   </body>

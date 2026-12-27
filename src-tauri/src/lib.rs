@@ -539,6 +539,8 @@ struct GitProgram {
 #[derive(serde::Serialize)]
 struct MiktexProgram {
     state: &'static str,
+    /// Which LaTeX the state is about: "miktex", "mactex" or "either".
+    latex: &'static str,
     installable: bool,
 }
 
@@ -555,8 +557,8 @@ fn programs(folders: &[PathBuf], root: Option<&Path>, winget: Option<&Path>) -> 
         versions::Git::Missing => ("missing", None),
     };
     let git = GitProgram { state, version, installable: installable(Installable::Git, state) };
-    let state = compile::miktex_state(folders, root);
-    let miktex = MiktexProgram { state, installable: installable(Installable::Miktex, state) };
+    let (state, latex) = compile::miktex_state(folders, consts::OS, Path::new(compile::MACTEX), root);
+    let miktex = MiktexProgram { state, latex, installable: installable(Installable::Miktex, state) };
     Ok(Programs { git, miktex })
 }
 
@@ -1167,7 +1169,7 @@ mod tests {
         // Without winget only macOS can install, and only Git.
         let expected = serde_json::json!({
             "git": {"state": "missing", "version": null, "installable": cfg!(target_os = "macos")},
-            "miktex": {"state": "missing", "installable": false},
+            "miktex": {"state": "missing", "latex": if cfg!(target_os = "macos") { "either" } else { "miktex" }, "installable": false},
         });
         let with = programs(&[], None, Some(Path::new("winget"))).unwrap();
         assert_eq!((with.git.installable, with.miktex.installable), (!cfg!(target_os = "linux"), cfg!(windows)));
