@@ -105,7 +105,7 @@ Per installarli c'è una [guida passo passo](https://backsofangels.github.io/pos
 
 Postilla cerca e avvia i programmi di MiKTeX: su Windows ignora le altre distribuzioni LaTeX presenti sul computer, su Linux e macOS non è ancora verificato. Questo non rende sicuro compilare un progetto di cui non ci si fida.
 
-Su macOS, se MiKTeX non c'è, Postilla usa MacTeX 2023 o successivo, preso solo da `/Library/TeX/texbin`. A differenza di MiKTeX, MacTeX non scarica da solo i pacchetti che mancano: si installano con TeX Live Utility. Il supporto a MacTeX non è ancora stato provato dentro l'app su un Mac reale.
+Su macOS, se MiKTeX non c'è, Postilla usa MacTeX 2023 o successivo, preso solo da `/Library/TeX/texbin`. A differenza di MiKTeX, MacTeX non scarica da solo i pacchetti che mancano: si installano con TeX Live Utility. Con uno script, su un Mac automatico di GitHub con TeX Live 2026, sono state provate le opzioni con cui Postilla compila; l'app con MacTeX invece non è ancora stata provata. BasicTeX non basta.
 
 ## Compilare dai sorgenti
 

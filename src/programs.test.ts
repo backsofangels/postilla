@@ -29,6 +29,8 @@ test("on macOS MacTeX is named too", () => {
   expect(miktexStatus(either)).toBe(t("programs.otherLatexMac"));
   expect(latexName({ ...either, latex: "mactex" })).toBe("MacTeX");
   expect(missingLine({ ...programs("ready", "missing"), miktex: either })).toContain("MacTeX");
+  expect(missingLine({ ...programs("missing", "missing"), miktex: either })).toBe(t("programs.startBothMac"));
+  expect(missingLine(programs("missing", "missing"))).toBe(t("programs.startBoth"));
 });
 
 test("an install button only for what is not ready and can be installed", () => {

@@ -61,7 +61,7 @@ export function summary(now: Programs, before?: Programs): Key | undefined {
 export function missingLine({ git, miktex }: Programs) {
   const names = [git.state === "ready" ? "" : "Git", miktex.state === "ready" ? "" : latexName(miktex)].filter(Boolean);
   if (!names.length) return "";
-  if (names.length === 2) return t("programs.startBoth", { name: latexName(miktex) });
+  if (names.length === 2) return t(miktex.latex === "either" ? "programs.startBothMac" : "programs.startBoth");
   const absent = (names[0] === "Git" ? git : miktex).state === "missing";
   return t(absent ? "programs.startMissing" : "programs.startNotReady", { name: names[0] });
 }

@@ -100,6 +100,7 @@ fn find_engine(folders: &[PathBuf], os: &str, mactex: &Path, root: Option<&Path>
 }
 
 /// Told without starting anything, by where `folder` really is: `.../texlive/2026/bin/<platform>`.
+/// BasicTeX, in `texlive/2026basic`, is left out on purpose: it lacks too many packages.
 fn recent_texlive(folder: &Path) -> bool {
     let Ok(real) = folder.canonicalize() else {
         return false;
@@ -1070,6 +1071,19 @@ mod tests {
             let said = args(driver(&job));
             assert_eq!(said.iter().any(|a| a == "--miktex-enable-installer"), is_miktex, "{said:?}");
             assert!(said.iter().any(|a| a == "-E"), "{said:?}");
+        }
+    }
+
+    /// `/Library/TeX/texbin` is a link: the year is that of where it leads.
+    #[cfg(unix)]
+    #[test]
+    fn follows_the_link_of_mactex_to_its_year() {
+        let names = ["2022", "2026"].map(|year| format!("texlive/{year}/bin/universal-darwin/pdflatex"));
+        let (temp, installed) = project(&names.each_ref().map(|name| (name.as_str(), "")));
+        for (year, usable) in [("2022", false), ("2026", true)] {
+            let link = temp.path().join(format!("texbin-{year}"));
+            std::os::unix::fs::symlink(installed.join(format!("texlive/{year}/bin/universal-darwin")), &link).unwrap();
+            assert_eq!(find_engine(&[], "macos", &link, None), usable.then(|| link.clone()), "{year}");
         }
     }
 
