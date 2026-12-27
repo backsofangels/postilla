@@ -20,7 +20,7 @@ Chi scrive salva versioni, preme "Sincronizza" e lascia commenti a margine. Sott
 
 ## Stato del progetto
 
-Postilla è un prototipo, alla versione 0.9.2. Prima di usarlo conviene sapere che:
+Postilla è un prototipo, alla versione 0.9.3. Prima di usarlo conviene sapere che:
 
 - i pacchetti non sono firmati e, per funzionare, usano Git e MiKTeX installati sul computer (su macOS, al posto di MiKTeX, va bene anche MacTeX: vedi [Requisiti](#requisiti));
 - su Windows 11 è stato provato, nella versione portabile; macOS e Linux non sono ancora stati provati da una persona, anche se il codice li prevede;

@@ -1,6 +1,8 @@
 # Changelog
 
-## [Non pubblicato]
+## [0.9.3] - 2026-12-27
+
+Pre-release per provare MacTeX su un Mac. Installazione, avvertenze e limiti noti sono quelli della [0.9.1](https://github.com/backsofangels/postilla/blob/main/CHANGELOG.md).
 
 ## Aggiunto
 
