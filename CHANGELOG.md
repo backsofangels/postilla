@@ -4,7 +4,7 @@
 
 ## Aggiunto
 
-- Aggiornamento automatico: Postilla avvisa se c'è una versione nuova e la installa solo se lo scegli tu, dopo aver salvato il lavoro. Nelle Impostazioni si spegne il controllo all'avvio (che contatta GitHub), si cercano gli aggiornamenti a mano e si sceglie il canale Stabile o Beta. I pacchetti sono firmati per l'aggiornamento, non per il sistema: gli avvisi di Windows e macOS restano. Non è ancora stato provato con una release vera.
+- Aggiornamento automatico: Postilla avvisa se c'è una versione nuova e la installa solo se lo scegli tu, dopo aver salvato il lavoro. Nelle Impostazioni si spegne il controllo all'avvio (che contatta GitHub), si cercano gli aggiornamenti a mano e si possono ricevere anche le versioni di prova (nightly, cioè pre-release meno provate; spento di default). I pacchetti sono firmati per l'aggiornamento, non per il sistema: gli avvisi di Windows e macOS restano. Non è ancora stato provato con una release vera.
 
 ## [0.9.3] - 2026-12-27
 

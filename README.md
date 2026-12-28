@@ -95,7 +95,7 @@ Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. 
 
 ## Aggiornamenti
 
-Postilla può cercare da sé le versioni nuove su GitHub: all'apertura (si può spegnere) e con "Cerca aggiornamenti" nelle Impostazioni, dove si sceglie anche il canale, Stabile o Beta. Non installa nulla senza il tuo sì, e prima di riavviarsi salva il testo aperto. Ogni aggiornamento è firmato: l'app rifiuta un pacchetto con un'altra firma o di un'altra versione. Su Windows sostituisce `postilla.exe` nella sua cartella, che deve essere scrivibile; su Linux il `.deb` chiede la password di amministratore. Se qualcosa non va, resta la versione di prima e c'è il link alla pagina di download. Le versioni fino alla 0.9.3 vanno aggiornate a mano una volta.
+Postilla può cercare da sé le versioni nuove su GitHub: all'apertura (si può spegnere) e con "Cerca aggiornamenti" nelle Impostazioni, dove si può anche attivare "Ricevi anche le versioni di prova (nightly)", spento di default: sono pre-release, meno provate. Non installa nulla senza il tuo sì, e prima di riavviarsi salva il testo aperto. Ogni aggiornamento è firmato: l'app rifiuta un pacchetto con un'altra firma o di un'altra versione. Su Windows sostituisce `postilla.exe` nella sua cartella, che deve essere scrivibile; su Linux il `.deb` chiede la password di amministratore. Se qualcosa non va, resta la versione di prima e c'è il link alla pagina di download. Le versioni fino alla 0.9.3 vanno aggiornate a mano una volta.
 
 ## Requisiti
 
@@ -195,7 +195,7 @@ L'ultimo comando richiede MiKTeX.
 
 A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux (workflow [CI](.github/workflows/ci.yml)). Un tag di versione avvia i workflow di build per Windows, Linux e macOS (workflow [Release](.github/workflows/release.yml)), che firmano i pacchetti, scrivono `latest.json` e preparano una bozza di release.
 
-Per la firma servono i segreti `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; la chiave pubblica sta in `src-tauri/tauri.conf.json`. Se la chiave privata si perde, le app installate non possono più aggiornarsi. Un tag con un suffisso, per esempio `v0.10.0-beta.1`, prepara una prerelease: quando la pubblichi, il canale Beta la vede, attraverso la release fissa `beta-channel`, che non va eliminata. Non pubblicare una beta più vecchia dell'ultima: il canale tornerebbe indietro.
+Per la firma servono i segreti `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; la chiave pubblica sta in `src-tauri/tauri.conf.json`. Se la chiave privata si perde, le app installate non possono più aggiornarsi. Un tag con un suffisso, per esempio `v0.10.0-beta.1`, prepara una prerelease: quando la pubblichi, la vede chi ha attivato le versioni di prova, attraverso la release fissa `beta-channel`, che non va eliminata. Non pubblicare una prerelease più vecchia dell'ultima: le versioni di prova tornerebbero indietro.
 
 ## Roadmap
 

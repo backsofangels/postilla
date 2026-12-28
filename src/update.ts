@@ -10,7 +10,7 @@ const channel = () => (localStorage.getItem(CHANNEL) === "beta" ? "beta" : "stab
 /** `safely` saves the open work and then runs `install`, with nothing else going on. */
 export function startUpdates(safely: (install: () => Promise<void>) => Promise<void>): void {
   const atStart = $<HTMLInputElement>("update-at-start");
-  const select = $<HTMLSelectElement>("update-channel");
+  const nightly = $<HTMLInputElement>("update-nightly");
   const install = $<HTMLButtonElement>("update-install");
 
   function offer(version: string) {
@@ -22,9 +22,9 @@ export function startUpdates(safely: (install: () => Promise<void>) => Promise<v
 
   atStart.checked = localStorage.getItem(AT_START) !== "no";
   atStart.onchange = () => localStorage.setItem(AT_START, atStart.checked ? "yes" : "no");
-  select.value = channel();
-  select.onchange = () => {
-    localStorage.setItem(CHANNEL, select.value);
+  nightly.checked = channel() === "beta";
+  nightly.onchange = () => {
+    localStorage.setItem(CHANNEL, nightly.checked ? "beta" : "stable");
     // What was found belongs to the other channel.
     $("update").hidden = true;
     $("update-result").textContent = "";
