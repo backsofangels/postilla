@@ -1,10 +1,14 @@
 # Pushing a tag such as v0.9.0 builds the app for every system and prepares a draft GitHub release,
 # which a person publishes. Started by hand, it only builds: to try it before the tag.
+# A tag with a suffix, such as v0.10.0-beta.1, is a prerelease. When a person publishes one, its
+# latest.json goes to the release `beta-channel`, which the app reads for the beta channel.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -12,6 +16,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'release'
     strategy:
       # Every system says what is wrong with it, in one run.
       fail-fast: false
@@ -24,7 +29,7 @@ jobs:
           # One file for both Intel and Apple Silicon.
           - os: macos-latest
             platform: macos-universal
-            options: --bundles dmg --target universal-apple-darwin
+            options: --bundles app,dmg --target universal-apple-darwin
           # Not the latest: the app does not start on systems older than the one that builds it.
           - os: ubuntu-24.04
             platform: linux-x64
@@ -51,6 +56,15 @@ jobs:
             exit 1
           fi
           sh scripts/release-notes.sh "$version" > /dev/null
+      # Without it the packages could never update themselves.
+      - name: Check that the public key of the updates is there
+        run: |
+          key=$(node -p 'require("./src-tauri/tauri.conf.json").plugins.updater.pubkey')
+          case "$key" in
+            "" | SOSTITUIRE*)
+              echo "::error::Put the public key of the updates in src-tauri/tauri.conf.json (npm run tauri signer generate)"
+              exit 1 ;;
+          esac
       - name: Install the system libraries
         if: runner.os == 'Linux'
         run: |
@@ -83,6 +97,10 @@ jobs:
               if [ -f "$file" ]; then cp "$file" "packages/$name.${file##*.}"; fi
             done
           fi
+          # What the updater of macOS installs. Without the `._` files that tar adds there.
+          if [ "$RUNNER_OS" = macOS ]; then
+            COPYFILE_DISABLE=1 tar -C src-tauri/target/universal-apple-darwin/release/bundle/macos -czf "packages/$name.app.tar.gz" Postilla.app
+          fi
           ls -l packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -103,10 +121,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      # Only for `tauri signer`, and before the key is in the environment of anything.
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: packages
           merge-multiple: true
+      # The only step that sees the private key. The version goes into the signature.
+      - name: Sign the packages that the app updates from
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is missing"
+            exit 1
+          fi
+          for file in packages/*.{zip,deb,AppImage,app.tar.gz}; do
+            npx --no-install tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$file" > /dev/null
+          done
+      - name: Write latest.json
+        run: |
+          node scripts/latest-json.mjs packages "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
+          rm packages/*.sig
       - name: Prepare the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,4 +154,28 @@ jobs:
           ls -l packages
           sh scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
           title="postilla-$GITHUB_REF_NAME-$(git rev-parse --short=7 HEAD)"
-          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "$title" --notes-file notes.md
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" packages/* --draft "${prerelease[@]}" --verify-tag --title "$title" --notes-file notes.md
+
+  # Nothing is committed: the file of the beta channel is an asset of a release with a fixed tag.
+  beta-channel:
+    if: github.event_name == 'release' && github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: beta-channel
+    steps:
+      - name: Point the beta channel to this prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --pattern latest.json
+          if ! gh release view beta-channel > /dev/null 2>&1; then
+            gh release create beta-channel --prerelease --latest=false --title "Beta channel" \
+              --notes "Read by Postilla to find beta versions. Nothing to download here: do not delete it."
+          fi
+          gh release upload beta-channel latest.json --clobber

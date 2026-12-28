@@ -93,6 +93,10 @@ I pacchetti si scaricano dalla pagina delle [release](https://github.com/backsof
 
 Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. Git e MiKTeX (o, su macOS, MacTeX) si installano a parte (vedi [Requisiti](#requisiti)). Per costruire il programma da sé, vedi [Compilare dai sorgenti](#compilare-dai-sorgenti).
 
+## Aggiornamenti
+
+Postilla può cercare da sé le versioni nuove su GitHub: all'apertura (si può spegnere) e con "Cerca aggiornamenti" nelle Impostazioni, dove si può anche attivare "Ricevi anche le versioni di prova (nightly)", spento di default: sono pre-release, meno provate. Non installa nulla senza il tuo sì, e prima di riavviarsi salva il testo aperto. Ogni aggiornamento è firmato: l'app rifiuta un pacchetto con un'altra firma o di un'altra versione. Su Windows sostituisce `postilla.exe` nella sua cartella, che deve essere scrivibile; su Linux il `.deb` chiede la password di amministratore. Se qualcosa non va, resta la versione di prima e c'è il link alla pagina di download. Se un aggiornamento su Windows si interrompe a metà e `postilla.exe` non c'è più, nella cartella rinomina `postilla.exe.old` in `postilla.exe`. Le versioni fino alla 0.9.3 vanno aggiornate a mano una volta.
+
 ## Requisiti
 
 | Programma | A cosa serve | Note |
@@ -157,6 +161,7 @@ src/                    interfaccia
   setup.ts              pannello Opzioni: file principale e motore
   programs.ts           pannello Programmi: Git e MiKTeX presenti o no
   settings.ts           pannello Impostazioni: programmi, account, aspetto, LuaLaTeX
+  update.ts             avviso e impostazioni degli aggiornamenti
 src-tauri/src/
   project.rs, files.rs  lettura, salvataggio e gestione dei file
   search.rs             ricerca nel progetto
@@ -168,6 +173,7 @@ src-tauri/src/
   accounts.rs           accesso a GitHub e GitLab
   services.rs           richieste a GitHub e GitLab: progetti, persone, inviti
   comments.rs           commenti
+  update.rs             ricerca e installazione degli aggiornamenti
 docs/                   formato dei commenti, tappe, corrispondenza con Git
   installa/             guida all'installazione, pubblicata con GitHub Pages
 design/                 bozzetti
@@ -187,7 +193,9 @@ L'ultimo comando richiede MiKTeX.
 
 ### Controlli automatici
 
-A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux (workflow [CI](.github/workflows/ci.yml)). Un tag di versione avvia i workflow di build per Windows, Linux e macOS.
+A ogni invio su `main` e `develop`, e sulle proposte di modifica, GitHub esegue i test e la build dell'interfaccia su Linux (workflow [CI](.github/workflows/ci.yml)). Un tag di versione avvia i workflow di build per Windows, Linux e macOS (workflow [Release](.github/workflows/release.yml)), che firmano i pacchetti, scrivono `latest.json` e preparano una bozza di release.
+
+Per la firma servono i segreti `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; la chiave pubblica sta in `src-tauri/tauri.conf.json`. Se la chiave privata si perde, le app installate non possono più aggiornarsi. Un tag con un suffisso, per esempio `v0.10.0-beta.1`, prepara una prerelease: quando la pubblichi, la vede chi ha attivato le versioni di prova, attraverso la release fissa `beta-channel`, che non va eliminata. Non pubblicare una prerelease più vecchia dell'ultima: le versioni di prova tornerebbero indietro.
 
 ## Roadmap
 

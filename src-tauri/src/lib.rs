@@ -12,6 +12,7 @@ mod symbols;
 mod synctex;
 mod templates;
 mod tools;
+mod update;
 mod versions;
 
 use std::env::consts;
@@ -419,6 +420,7 @@ const LINK_HTTP: [&str; 3] = ["native.linkHttp", "native.linkConfirm", "files.ke
 const SHARE: [&str; 3] = ["native.share", "native.shareConfirm", "files.keep"];
 const SYNC: [&str; 3] = ["native.sync", "native.syncConfirm", "files.keep"];
 const INVITE: [&str; 3] = ["native.invite", "native.inviteConfirm", "files.keep"];
+const UPDATE: [&str; 3] = ["native.update", "native.updateConfirm", "files.keep"];
 
 /// Asks here, with words the web side cannot change. True if the open project is now trusted.
 #[tauri::command(async)]
@@ -623,6 +625,12 @@ fn setup_guide(language: &str) -> Result<&'static str, Error> {
 #[tauri::command(async)]
 fn open_setup_guide(language: &str) -> Result<(), Error> {
     tools::browse(setup_guide(language)?)
+}
+
+/// The web side cannot choose the page.
+#[tauri::command(async)]
+fn open_download_page() -> Result<(), Error> {
+    tools::browse(update::DOWNLOAD_PAGE)
 }
 
 #[tauri::command(async)]
@@ -1066,12 +1074,17 @@ fn accounts_first() -> TauriPlugin<Wry> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Used from Rust only: the web side has no permission for its commands.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(accounts_first())
         .manage(Root::default())
         .manage(SharedFolder::default())
         .manage(Compiler::default())
         .manage(LastReplacement::default())
+        .manage(update::Pending::default())
         .setup(|app| {
+            #[cfg(windows)]
+            update::clean_up();
             // Without the folder the author is asked again after closing, no worse.
             if let Ok(folder) = config_folder(app.handle()) {
                 app.state::<Versions>().remember_in(&folder);
@@ -1142,7 +1155,11 @@ pub fn run() {
             link_project,
             sharing,
             find_person,
-            invite
+            invite,
+            update::check_update,
+            update::install_update,
+            update::restart_app,
+            open_download_page
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Postilla");
@@ -1316,7 +1333,7 @@ mod tests {
 
     #[test]
     fn asks_in_both_languages() {
-        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE, HOST, LINK, LINK_HTTP, SHARE, SYNC, INVITE] {
+        for keys in [TRUST, LUALATEX, DOWNLOAD, DOWNLOAD_HTTP, CREATE, HOST, LINK, LINK_HTTP, SHARE, SYNC, INVITE, UPDATE] {
             for language in ["it", "en"] {
                 let texts = dialog_texts(language, keys).unwrap();
                 assert!(texts.iter().all(|text| !text.is_empty()), "{language}");
