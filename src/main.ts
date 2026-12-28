@@ -28,6 +28,7 @@ import { Shared } from "./shared";
 import { spelling, spellingOn, toggleSpelling } from "./spelling";
 import { listed as shortList, Sync } from "./sync";
 import { startTheme, themed } from "./theme";
+import { startUpdates } from "./update";
 import { Versions } from "./versions";
 import { $, blocking, element } from "./window";
 
@@ -803,6 +804,13 @@ getCurrentWindow().onCloseRequested(async (event) => {
   if (!(await saveNow()) || !(await leaveComments())) event.preventDefault();
 });
 startTheme(view);
+// A restart does not ask the window first: everything is saved here, as on closing.
+startUpdates(async (install) => {
+  if (!(await leaveComments())) return;
+  await blocking(async () => {
+    await changing(install);
+  });
+});
 startPrograms(() => {
   if (!$("project").hidden) refreshSharing();
 });

@@ -71,6 +71,10 @@ pub enum Error {
     Service,
     /// The installer of the system could not be started.
     InstallFailed,
+    /// This build has no key to check updates with.
+    UpdatesOff,
+    /// The check or the installation of an update did not work: the app is as before.
+    UpdateFailed,
     Io,
 }
 

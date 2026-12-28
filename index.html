@@ -32,6 +32,13 @@
       </div>
     </main>
 
+    <aside id="update" hidden>
+      <p id="update-text" role="status"></p>
+      <button id="update-install" class="primary" data-t="update.install"></button>
+      <button id="update-page" data-t="update.page" hidden></button>
+      <button id="update-later" data-t="update.later"></button>
+    </aside>
+
     <div id="project" hidden>
       <header>
         <span class="brand">Postilla<span>*</span></span>
@@ -529,6 +536,19 @@
         <h3>LuaLaTeX</h3>
         <label class="check"><input id="settings-lualatex" type="checkbox" aria-describedby="settings-lualatex-hint" /><span data-t="setup.lualatex"></span></label>
         <p id="settings-lualatex-hint" data-t="setup.lualatexHint"></p>
+      </div>
+      <div class="group">
+        <h3 data-t="update.title"></h3>
+        <label class="check"><input id="update-at-start" type="checkbox" aria-describedby="update-hint" /><span data-t="update.atStart"></span></label>
+        <p id="update-hint" data-t="update.hint"></p>
+        <label for="update-channel" data-t="update.channel"></label>
+        <select id="update-channel">
+          <option value="stable" data-t="update.stable"></option>
+          <option value="beta" data-t="update.beta"></option>
+        </select>
+        <button id="update-check" data-t="update.check"></button>
+        <p id="update-result" role="status"></p>
+        <button id="update-result-page" data-t="update.page" hidden></button>
       </div>
       <p id="settings-problem" class="problem" role="alert"></p>
     </dialog>

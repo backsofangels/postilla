@@ -1,0 +1,307 @@
+//! Looks for a newer Postilla on GitHub and installs it, only when the user says so.
+//! The plugin checks the signature, and with it the version the package was signed for.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde::Deserialize;
+use tauri::{AppHandle, State, Url, WebviewWindow};
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::project::Error;
+
+const STABLE: &str = "https://github.com/backsofangels/postilla/releases/latest/download/latest.json";
+/// A release with a fixed tag, rewritten by the release workflow when a prerelease is published.
+const BETA: &str = "https://github.com/backsofangels/postilla/releases/download/beta-channel/latest.json";
+pub const DOWNLOAD_PAGE: &str = "https://github.com/backsofangels/postilla/releases";
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Stable,
+    Beta,
+}
+
+impl Channel {
+    /// Beta also looks at the stable file: a stable release can be newer than the last beta.
+    fn endpoints(self) -> &'static [&'static str] {
+        match self {
+            Channel::Stable => &[STABLE],
+            Channel::Beta => &[STABLE, BETA],
+        }
+    }
+}
+
+/// What the last check found: the only thing that can be installed.
+#[derive(Default)]
+pub struct Pending(Mutex<Option<Update>>);
+
+impl Pending {
+    fn lock(&self) -> MutexGuard<'_, Option<Update>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// False until the public key of the releases is in `tauri.conf.json`.
+fn configured(pubkey: &str) -> bool {
+    !pubkey.is_empty() && !pubkey.starts_with("SOSTITUIRE")
+}
+
+/// The highest version among the answers. An error only if no address answered.
+fn newest<T, E>(answers: Vec<Result<Option<T>, E>>, version: impl Fn(&T) -> &str) -> Result<Option<T>, Error> {
+    if answers.iter().all(Result::is_err) {
+        return Err(Error::UpdateFailed);
+    }
+    let found = answers.into_iter().filter_map(|answer| answer.ok().flatten());
+    Ok(found.max_by_key(|update| semver::Version::parse(version(update)).ok()))
+}
+
+/// Returns the new version, if there is one. Contacts GitHub.
+#[tauri::command]
+pub async fn check_update(
+    app: AppHandle,
+    pending: State<'_, Pending>,
+    channel: Channel,
+) -> Result<Option<String>, Error> {
+    let key = app.config().plugins.0.get("updater").and_then(|updater| updater.get("pubkey"));
+    if !key.and_then(|key| key.as_str()).is_some_and(configured) {
+        return Err(Error::UpdatesOff);
+    }
+    let mut answers = Vec::new();
+    for address in channel.endpoints() {
+        answers.push(ask(&app, address).await);
+    }
+    let found = newest(answers, |update: &Update| &update.version)?;
+    let version = found.as_ref().map(|update| update.version.clone());
+    *pending.lock() = found;
+    Ok(version)
+}
+
+async fn ask(app: &AppHandle, address: &str) -> Result<Option<Update>, tauri_plugin_updater::Error> {
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![Url::parse(address)?])?
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    updater.check().await
+}
+
+/// Asked here, with words the web side cannot change. False if the user said no; true if the app is about to
+/// restart. The web side saves the open text before calling.
+#[tauri::command]
+pub async fn install_update(
+    window: WebviewWindow,
+    app: AppHandle,
+    pending: State<'_, Pending>,
+    language: String,
+) -> Result<bool, Error> {
+    let mut update = pending.lock().clone().ok_or(Error::UpdateFailed)?;
+    let [question, yes, no] = crate::dialog_texts(&language, crate::UPDATE)?;
+    let question = question.replace("{version}", &update.version);
+    let agreed = tauri::async_runtime::spawn_blocking(move || crate::confirm(window, question, yes, no))
+        .await
+        .map_err(|_| Error::UpdateFailed)?;
+    if !agreed {
+        return Ok(false);
+    }
+    // A build from the sources is not a package: there is nothing to replace it with.
+    if cfg!(debug_assertions) || (cfg!(target_os = "linux") && tauri::utils::platform::bundle_type().is_none()) {
+        return Err(Error::UpdateFailed);
+    }
+    // The plugin leaves downloads without a limit.
+    update.timeout = Some(Duration::from_secs(600));
+    let package = update.download(|_, _| {}, || {}).await.map_err(|error| failed(&error))?;
+    tauri::async_runtime::spawn_blocking(move || install(&update, &package))
+        .await
+        .map_err(|_| Error::UpdateFailed)??;
+    app.request_restart();
+    Ok(true)
+}
+
+fn failed(error: &dyn std::fmt::Display) -> Error {
+    eprintln!("update: {error}");
+    Error::UpdateFailed
+}
+
+/// Windows has no installer: the program in the zip takes the place of the running one.
+#[cfg(windows)]
+fn install(_: &Update, package: &[u8]) -> Result<(), Error> {
+    let exe = std::env::current_exe().map_err(|error| failed(&error))?;
+    portable::apply(package, &exe, |from, to| std::fs::rename(from, to)).map_err(|error| failed(&error))
+}
+
+#[cfg(not(windows))]
+fn install(update: &Update, package: &[u8]) -> Result<(), Error> {
+    update.install(package).map_err(|error| failed(&error))
+}
+
+/// Removes the program of before the last update, which could not be removed while it was running.
+#[cfg(windows)]
+pub fn clean_up() {
+    if let Ok(exe) = std::env::current_exe() {
+        // Not there, most of the times.
+        let _ = std::fs::remove_file(portable::old(&exe));
+    }
+}
+
+// Built for tests everywhere, so that Linux checks it too.
+#[cfg(any(windows, test))]
+mod portable {
+    use std::io::{self, Cursor, Read, Write};
+    use std::path::{Path, PathBuf};
+
+    const PROGRAM: &str = "postilla.exe";
+    /// Replaced only if they are next to the program already.
+    const DOCUMENTS: [&str; 3] = ["LICENSE", "THIRD-PARTY-LICENSES.txt", "LEGGIMI.txt"];
+
+    pub fn old(exe: &Path) -> PathBuf {
+        exe.with_extension("exe.old")
+    }
+
+    type Files = Vec<(&'static str, Vec<u8>)>;
+
+    /// Takes the files with these names, at the top of the zip or in its one folder. The paths in the zip
+    /// are never used to write.
+    fn read(zip: &[u8]) -> io::Result<Files> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(zip))?;
+        let mut files = Files::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            let name = entry.name().map_err(io::Error::other)?;
+            let name = name.split_once('/').map_or(&*name, |(_, rest)| rest);
+            let Some(known) = [PROGRAM].into_iter().chain(DOCUMENTS).find(|known| *known == name) else {
+                continue;
+            };
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            files.push((known, bytes));
+        }
+        Ok(files)
+    }
+
+    /// Puts the program of `zip` in the place of `exe`. After an error the old one is still there.
+    pub fn apply(zip: &[u8], exe: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+        let folder = exe.parent().ok_or(io::ErrorKind::NotFound)?;
+        let files = read(zip)?;
+        let (_, program) = files.iter().find(|(name, _)| *name == PROGRAM).ok_or(io::ErrorKind::InvalidData)?;
+        // Written whole next to the program first: a folder that cannot be written stops here.
+        let mut staged = tempfile::NamedTempFile::new_in(folder)?;
+        staged.write_all(program)?;
+        staged.as_file().sync_all()?;
+        let staged = staged.into_temp_path();
+        // A running program cannot be overwritten on Windows, but it can be renamed.
+        let old = old(exe);
+        let _ = std::fs::remove_file(&old);
+        rename(exe, &old)?;
+        if let Err(error) = rename(&staged, exe) {
+            rename(&old, exe)?;
+            return Err(error);
+        }
+        for (name, bytes) in files.iter().filter(|(name, _)| *name != PROGRAM) {
+            let path = folder.join(name);
+            // The program is already the new one: a text that stays old is no reason to fail.
+            if path.is_file()
+                && let Err(error) = crate::project::replace_or_create(&path, bytes)
+            {
+                eprintln!("update: {name}: {error:?}");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::{Cursor, Write};
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn beta_looks_at_both_channels_and_the_highest_version_wins() {
+        assert_eq!(Channel::Stable.endpoints(), [STABLE]);
+        assert_eq!(Channel::Beta.endpoints(), [STABLE, BETA]);
+        let best = |answers: Vec<Result<Option<&'static str>, ()>>| newest(answers, |version| version);
+        assert_eq!(best(vec![Ok(Some("0.10.0")), Ok(Some("0.10.0-beta.2"))]), Ok(Some("0.10.0")));
+        assert_eq!(best(vec![Ok(Some("0.9.9")), Ok(Some("0.10.0-beta.10"))]), Ok(Some("0.10.0-beta.10")));
+        assert_eq!(best(vec![Ok(None), Ok(Some("0.10.0-beta.1"))]), Ok(Some("0.10.0-beta.1")));
+        // Before the first beta there is no beta file.
+        assert_eq!(best(vec![Ok(None), Err(())]), Ok(None));
+        assert_eq!(best(vec![Err(()), Err(())]), Err(Error::UpdateFailed));
+    }
+
+    #[test]
+    fn does_nothing_without_a_key_and_wants_the_signed_version() {
+        assert!(!configured("") && !configured("SOSTITUIRE_CON_LA_CHIAVE_PUBBLICA"));
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["plugins"]["updater"]["requireSignedVersion"], true);
+    }
+
+    fn zip_of(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+        fs::rename(from, to)
+    }
+
+    #[test]
+    fn takes_only_the_known_names_from_the_zip() {
+        let outer = tempfile::tempdir().unwrap();
+        let folder = outer.path().join("app");
+        fs::create_dir(&folder).unwrap();
+        let exe = folder.join("postilla.exe");
+        fs::write(&exe, "old").unwrap();
+        fs::write(folder.join("LICENSE"), "old").unwrap();
+        let zip = zip_of(&[
+            ("postilla-v1/postilla.exe", "new"),
+            ("postilla-v1/LICENSE", "new licence"),
+            // Not there before, so not added.
+            ("postilla-v1/LEGGIMI.txt", "read me"),
+            ("postilla-v1/other.dll", "no"),
+            ("../escaped.txt", "no"),
+            ("a/b/postilla.exe", "no"),
+        ]);
+        portable::apply(&zip, &exe, rename).unwrap();
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
+        assert_eq!(fs::read_to_string(folder.join("LICENSE")).unwrap(), "new licence");
+        assert_eq!(fs::read_to_string(portable::old(&exe)).unwrap(), "old");
+        let mut names: Vec<_> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["LICENSE", "postilla.exe", "postilla.exe.old"]);
+        assert_eq!(fs::read_dir(outer.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn keeps_the_old_program_when_the_replacement_fails() {
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join("postilla.exe");
+        fs::write(&exe, "old").unwrap();
+        fs::write(folder.path().join("LICENSE"), "old").unwrap();
+        let unchanged = || {
+            assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
+            assert_eq!(fs::read_to_string(folder.path().join("LICENSE")).unwrap(), "old");
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
+        };
+        assert!(portable::apply(b"not a zip", &exe, rename).is_err());
+        unchanged();
+        assert!(portable::apply(&zip_of(&[("p/LICENSE", "new")]), &exe, rename).is_err());
+        unchanged();
+        // The old one is already moved away when the new one does not get in.
+        let zip = zip_of(&[("p/postilla.exe", "new"), ("p/LICENSE", "new")]);
+        let new_stays_out = |from: &Path, to: &Path| {
+            if to == exe && from != portable::old(&exe) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            fs::rename(from, to)
+        };
+        assert!(portable::apply(&zip, &exe, new_stays_out).is_err());
+        unchanged();
+    }
+}

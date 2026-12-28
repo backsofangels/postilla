@@ -17,6 +17,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
+semver = "1"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -25,6 +27,13 @@ flate2 = "1"
 regex = "1.13.2"
 keyring = "4"
 ureq = { version = "3.6", default-features = false, features = ["rustls", "json", "platform-verifier", "win-system-proxy"] }
+
+# The portable version for Windows updates itself from the zip of the release.
+[target.'cfg(windows)'.dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 codegen-units = 1

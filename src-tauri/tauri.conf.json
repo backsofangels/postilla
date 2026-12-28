@@ -18,6 +18,12 @@
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJCMzNDMkFDOTBDRDVERjIKUldUeVhjMlFyTUl6S3p6dUlDUzRRcG5FekhjcHdJSTd1QjlEUHFubWsvNE11UExYdUExKzloaVIK",
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
