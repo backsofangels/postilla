@@ -523,5 +523,9 @@
   "update.installing": "Downloading and installing the update…",
   "update.page": "Open the download page",
   "error.updates_off": "This version of Postilla cannot update itself.",
-  "error.update_failed": "The update did not work. Postilla is as before: check the connection or get the new version from the download page."
+  "error.update_failed": "The update did not work. Postilla is as before: check the connection or get the new version from the download page.",
+  "update.nextStart": "The new version will start the next time you open Postilla.",
+  "error.check_failed": "Could not check for a new version. Try again later or look at the download page.",
+  "error.update_folder": "Postilla cannot write in its folder. Move the Postilla folder, for example into Documents.",
+  "error.update_broken": "Do not close Postilla. In its folder, rename postilla.exe.old to postilla.exe."
 }

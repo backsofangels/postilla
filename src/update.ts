@@ -7,8 +7,10 @@ const CHANNEL = "postilla.updates.channel";
 
 const channel = () => (localStorage.getItem(CHANNEL) === "beta" ? "beta" : "stable");
 
-/** `safely` saves the open work and then runs `install`, with nothing else going on. */
-export function startUpdates(safely: (install: () => Promise<void>) => Promise<void>): void {
+/** `safely` saves the open work and then runs `install`, with nothing else going on. `save` saves again. */
+export function startUpdates(
+  safely: (install: (save: () => Promise<boolean>) => Promise<void>) => Promise<void>,
+): void {
   const atStart = $<HTMLInputElement>("update-at-start");
   const nightly = $<HTMLInputElement>("update-nightly");
   const install = $<HTMLButtonElement>("update-install");
@@ -52,16 +54,22 @@ export function startUpdates(safely: (install: () => Promise<void>) => Promise<v
   };
 
   install.onclick = () =>
-    safely(async () => {
+    safely(async (save) => {
       const text = $("update-text").textContent;
       install.hidden = true;
       $("update-later").hidden = true;
       $("update-text").textContent = t("update.installing");
       try {
-        // The app restarts: nothing may be typed meanwhile.
-        if (await invoke<boolean>("install_update", { language })) await new Promise(() => {});
-        $("update-text").textContent = text;
-        install.hidden = false;
+        if (!(await invoke<boolean>("install_update", { language }))) {
+          $("update-text").textContent = text;
+          install.hidden = false;
+        } else if (await save()) {
+          await invoke("restart_app");
+          // Nothing may be typed while the app closes.
+          await new Promise(() => {});
+        } else {
+          $("update-text").textContent = t("update.nextStart");
+        }
       } catch (error) {
         $("update-text").textContent = explain(error);
         $("update-page").hidden = false;

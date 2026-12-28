@@ -808,7 +808,7 @@ startTheme(view);
 startUpdates(async (install) => {
   if (!(await leaveComments())) return;
   await blocking(async () => {
-    await changing(install);
+    await changing(() => install(saveNow));
   });
 });
 startPrograms(() => {

@@ -523,5 +523,9 @@
   "update.installing": "Scarico e installo l'aggiornamento…",
   "update.page": "Apri la pagina di download",
   "error.updates_off": "Questa versione di Postilla non può aggiornarsi da sola.",
-  "error.update_failed": "Non riesco ad aggiornare. Postilla è rimasta com'era: controlla la connessione o scarica la versione nuova dalla pagina di download."
+  "error.update_failed": "Non riesco ad aggiornare. Postilla è rimasta com'era: controlla la connessione o scarica la versione nuova dalla pagina di download.",
+  "update.nextStart": "La versione nuova partirà alla prossima apertura di Postilla.",
+  "error.check_failed": "Non riesco a controllare se c'è una versione nuova. Riprova più tardi o guarda nella pagina di download.",
+  "error.update_folder": "Non posso scrivere nella cartella di Postilla. Sposta la cartella di Postilla, per esempio in Documenti.",
+  "error.update_broken": "Non chiudere Postilla. Nella sua cartella rinomina postilla.exe.old in postilla.exe."
 }

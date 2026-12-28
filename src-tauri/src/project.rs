@@ -75,6 +75,14 @@ pub enum Error {
     UpdatesOff,
     /// The check or the installation of an update did not work: the app is as before.
     UpdateFailed,
+    /// Nobody could say whether there is a new version.
+    CheckFailed,
+    /// The folder of the program cannot be written, so it cannot be updated.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateFolder,
+    /// The program is no longer under its name: the user has to rename it back.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateBroken,
     Io,
 }
 

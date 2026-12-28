@@ -1158,6 +1158,7 @@ pub fn run() {
             invite,
             update::check_update,
             update::install_update,
+            update::restart_app,
             open_download_page
         ])
         .build(tauri::generate_context!())

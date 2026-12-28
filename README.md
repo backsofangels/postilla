@@ -95,7 +95,7 @@ Nessun pacchetto è firmato: Windows e macOS mostrano un avviso al primo avvio. 
 
 ## Aggiornamenti
 
-Postilla può cercare da sé le versioni nuove su GitHub: all'apertura (si può spegnere) e con "Cerca aggiornamenti" nelle Impostazioni, dove si può anche attivare "Ricevi anche le versioni di prova (nightly)", spento di default: sono pre-release, meno provate. Non installa nulla senza il tuo sì, e prima di riavviarsi salva il testo aperto. Ogni aggiornamento è firmato: l'app rifiuta un pacchetto con un'altra firma o di un'altra versione. Su Windows sostituisce `postilla.exe` nella sua cartella, che deve essere scrivibile; su Linux il `.deb` chiede la password di amministratore. Se qualcosa non va, resta la versione di prima e c'è il link alla pagina di download. Le versioni fino alla 0.9.3 vanno aggiornate a mano una volta.
+Postilla può cercare da sé le versioni nuove su GitHub: all'apertura (si può spegnere) e con "Cerca aggiornamenti" nelle Impostazioni, dove si può anche attivare "Ricevi anche le versioni di prova (nightly)", spento di default: sono pre-release, meno provate. Non installa nulla senza il tuo sì, e prima di riavviarsi salva il testo aperto. Ogni aggiornamento è firmato: l'app rifiuta un pacchetto con un'altra firma o di un'altra versione. Su Windows sostituisce `postilla.exe` nella sua cartella, che deve essere scrivibile; su Linux il `.deb` chiede la password di amministratore. Se qualcosa non va, resta la versione di prima e c'è il link alla pagina di download. Se un aggiornamento su Windows si interrompe a metà e `postilla.exe` non c'è più, nella cartella rinomina `postilla.exe.old` in `postilla.exe`. Le versioni fino alla 0.9.3 vanno aggiornate a mano una volta.
 
 ## Requisiti
 

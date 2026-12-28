@@ -1,6 +1,7 @@
 //! Looks for a newer Postilla on GitHub and installs it, only when the user says so.
 //! The plugin checks the signature, and with it the version the package was signed for.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -32,13 +33,31 @@ impl Channel {
     }
 }
 
-/// What the last check found: the only thing that can be installed.
 #[derive(Default)]
-pub struct Pending(Mutex<Option<Update>>);
+pub struct Pending {
+    /// What the last check found: the only thing that can be installed.
+    found: Mutex<Option<Update>>,
+    installing: AtomicBool,
+    /// The new version is in place and starts at the next opening.
+    installed: AtomicBool,
+}
 
 impl Pending {
     fn lock(&self) -> MutexGuard<'_, Option<Update>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.found.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Nothing while another installation is going on.
+    fn start(&self) -> Option<Installing<'_>> {
+        (!self.installing.swap(true, Ordering::SeqCst)).then(|| Installing(&self.installing))
+    }
+}
+
+struct Installing<'a>(&'a AtomicBool);
+
+impl Drop for Installing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -47,13 +66,15 @@ fn configured(pubkey: &str) -> bool {
     !pubkey.is_empty() && !pubkey.starts_with("SOSTITUIRE")
 }
 
-/// The highest version among the answers. An error only if no address answered.
+/// The highest version among the answers. Without one, every address must have answered: otherwise
+/// nobody knows that this is the latest.
 fn newest<T, E>(answers: Vec<Result<Option<T>, E>>, version: impl Fn(&T) -> &str) -> Result<Option<T>, Error> {
-    if answers.iter().all(Result::is_err) {
-        return Err(Error::UpdateFailed);
-    }
+    let failed = answers.iter().any(Result::is_err);
     let found = answers.into_iter().filter_map(|answer| answer.ok().flatten());
-    Ok(found.max_by_key(|update| semver::Version::parse(version(update)).ok()))
+    match found.max_by_key(|update| semver::Version::parse(version(update)).ok()) {
+        None if failed => Err(Error::CheckFailed),
+        newest => Ok(newest),
+    }
 }
 
 /// Returns the new version, if there is one. Contacts GitHub.
@@ -86,15 +107,18 @@ async fn ask(app: &AppHandle, address: &str) -> Result<Option<Update>, tauri_plu
     updater.check().await
 }
 
-/// Asked here, with words the web side cannot change. False if the user said no; true if the app is about to
-/// restart. The web side saves the open text before calling.
+/// Asked here, with words the web side cannot change. False if the user said no; true if the new version is
+/// in place. It does not restart: the web side saves again and then calls `restart_app`.
 #[tauri::command]
 pub async fn install_update(
     window: WebviewWindow,
-    app: AppHandle,
     pending: State<'_, Pending>,
     language: String,
 ) -> Result<bool, Error> {
+    let _installing = pending.start().ok_or(Error::UpdateFailed)?;
+    if pending.installed.load(Ordering::SeqCst) {
+        return Ok(true);
+    }
     let mut update = pending.lock().clone().ok_or(Error::UpdateFailed)?;
     let [question, yes, no] = crate::dialog_texts(&language, crate::UPDATE)?;
     let question = question.replace("{version}", &update.version);
@@ -108,14 +132,30 @@ pub async fn install_update(
     if cfg!(debug_assertions) || (cfg!(target_os = "linux") && tauri::utils::platform::bundle_type().is_none()) {
         return Err(Error::UpdateFailed);
     }
+    // Before downloading what could not be put there.
+    #[cfg(windows)]
+    portable::check_folder(&program()?)?;
     // The plugin leaves downloads without a limit.
     update.timeout = Some(Duration::from_secs(600));
     let package = update.download(|_, _| {}, || {}).await.map_err(|error| failed(&error))?;
     tauri::async_runtime::spawn_blocking(move || install(&update, &package))
         .await
         .map_err(|_| Error::UpdateFailed)??;
-    app.request_restart();
+    pending.installed.store(true, Ordering::SeqCst);
     Ok(true)
+}
+
+/// Only after an installation: the web side alone cannot restart the app.
+#[tauri::command]
+pub fn restart_app(app: AppHandle, pending: State<'_, Pending>) {
+    if pending.installed.load(Ordering::SeqCst) {
+        app.request_restart();
+    }
+}
+
+#[cfg(windows)]
+fn program() -> Result<std::path::PathBuf, Error> {
+    tauri::utils::platform::current_exe().map_err(|error| failed(&error))
 }
 
 fn failed(error: &dyn std::fmt::Display) -> Error {
@@ -126,8 +166,7 @@ fn failed(error: &dyn std::fmt::Display) -> Error {
 /// Windows has no installer: the program in the zip takes the place of the running one.
 #[cfg(windows)]
 fn install(_: &Update, package: &[u8]) -> Result<(), Error> {
-    let exe = std::env::current_exe().map_err(|error| failed(&error))?;
-    portable::apply(package, &exe, |from, to| std::fs::rename(from, to)).map_err(|error| failed(&error))
+    portable::apply(package, &program()?, |from, to| std::fs::rename(from, to))
 }
 
 #[cfg(not(windows))]
@@ -135,12 +174,12 @@ fn install(update: &Update, package: &[u8]) -> Result<(), Error> {
     update.install(package).map_err(|error| failed(&error))
 }
 
-/// Removes the program of before the last update, which could not be removed while it was running.
+/// Removes what the last update left: the program of before, which could not be removed while it was running,
+/// and the copies of one that was interrupted.
 #[cfg(windows)]
 pub fn clean_up() {
-    if let Ok(exe) = std::env::current_exe() {
-        // Not there, most of the times.
-        let _ = std::fs::remove_file(portable::old(&exe));
+    if let Ok(exe) = program() {
+        portable::clean_up(&exe);
     }
 }
 
@@ -150,6 +189,11 @@ mod portable {
     use std::io::{self, Cursor, Read, Write};
     use std::path::{Path, PathBuf};
 
+    use super::failed;
+    use crate::project::Error;
+
+    /// How the new program is called until it takes the place of the old one.
+    pub const STAGED: &str = ".postilla-update-";
     const PROGRAM: &str = "postilla.exe";
     /// Replaced only if they are next to the program already.
     const DOCUMENTS: [&str; 3] = ["LICENSE", "THIRD-PARTY-LICENSES.txt", "LEGGIMI.txt"];
@@ -179,22 +223,43 @@ mod portable {
         Ok(files)
     }
 
-    /// Puts the program of `zip` in the place of `exe`. After an error the old one is still there.
-    pub fn apply(zip: &[u8], exe: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
-        let folder = exe.parent().ok_or(io::ErrorKind::NotFound)?;
-        let files = read(zip)?;
-        let (_, program) = files.iter().find(|(name, _)| *name == PROGRAM).ok_or(io::ErrorKind::InvalidData)?;
-        // Written whole next to the program first: a folder that cannot be written stops here.
-        let mut staged = tempfile::NamedTempFile::new_in(folder)?;
-        staged.write_all(program)?;
-        staged.as_file().sync_all()?;
-        // `keep` also removes the "temporary" mark of Windows, which would stay on the program.
-        let (file, staged) = staged.keep().map_err(|error| error.error)?;
-        drop(file);
-        if let Err(error) = swap(&staged, exe, rename) {
-            let _ = std::fs::remove_file(&staged);
-            return Err(error);
+    fn staging(folder: &Path) -> io::Result<tempfile::NamedTempFile> {
+        tempfile::Builder::new().prefix(STAGED).suffix(".tmp").tempfile_in(folder)
+    }
+
+    /// Whether a new program can be written next to `exe`.
+    pub fn check_folder(exe: &Path) -> Result<(), Error> {
+        let folder = exe.parent().ok_or(Error::UpdateFolder)?;
+        staging(folder).map(drop).map_err(|error| {
+            eprintln!("update: {error}");
+            Error::UpdateFolder
+        })
+    }
+
+    pub fn clean_up(exe: &Path) {
+        // Not there, most of the times.
+        let _ = std::fs::remove_file(old(exe));
+        let Some(entries) = exe.parent().and_then(|folder| std::fs::read_dir(folder).ok()) else { return };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(STAGED) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
+    }
+
+    /// Puts the program of `zip` in the place of `exe`. After an error the old one is still there, unless
+    /// the error is `UpdateBroken`.
+    pub fn apply(zip: &[u8], exe: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), Error> {
+        let folder = exe.parent().ok_or(Error::UpdateFailed)?;
+        // Left broken by a try before: the old program must not be touched.
+        if !exe.exists() {
+            return Err(Error::UpdateBroken);
+        }
+        let files = read(zip).map_err(|error| failed(&error))?;
+        let (_, program) = files.iter().find(|(name, _)| *name == PROGRAM).ok_or(Error::UpdateFailed)?;
+        // Written whole next to the program first.
+        let staged = write(folder, program).map_err(|error| failed(&error))?;
+        swap(&staged, exe, rename)?;
         for (name, bytes) in files.iter().filter(|(name, _)| *name != PROGRAM) {
             let path = folder.join(name);
             // The program is already the new one: a text that stays old is no reason to fail.
@@ -207,16 +272,35 @@ mod portable {
         Ok(())
     }
 
+    fn write(folder: &Path, program: &[u8]) -> io::Result<PathBuf> {
+        let mut staged = staging(folder)?;
+        staged.write_all(program)?;
+        staged.as_file().sync_all()?;
+        // `keep` also removes the "temporary" mark of Windows, which would stay on the program.
+        let (_, path) = staged.keep().map_err(|error| error.error)?;
+        Ok(path)
+    }
+
     /// A running program cannot be overwritten on Windows, but it can be renamed.
-    fn swap(new: &Path, exe: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+    fn swap(new: &Path, exe: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), Error> {
         let old = old(exe);
         let _ = std::fs::remove_file(&old);
-        rename(exe, &old)?;
-        if let Err(error) = rename(new, exe) {
-            rename(&old, exe)?;
-            return Err(error);
-        }
-        Ok(())
+        let error = match rename(exe, &old) {
+            Ok(()) => match rename(new, exe) {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    if let Err(back) = rename(&old, exe) {
+                        // No program under its name: the new copy stays too.
+                        eprintln!("update: {error}; {back}");
+                        return Err(Error::UpdateBroken);
+                    }
+                    error
+                }
+            },
+            Err(error) => error,
+        };
+        let _ = std::fs::remove_file(new);
+        Err(failed(&error))
     }
 }
 
@@ -236,9 +320,60 @@ mod tests {
         assert_eq!(best(vec![Ok(Some("0.10.0")), Ok(Some("0.10.0-beta.2"))]), Ok(Some("0.10.0")));
         assert_eq!(best(vec![Ok(Some("0.9.9")), Ok(Some("0.10.0-beta.10"))]), Ok(Some("0.10.0-beta.10")));
         assert_eq!(best(vec![Ok(None), Ok(Some("0.10.0-beta.1"))]), Ok(Some("0.10.0-beta.1")));
-        // Before the first beta there is no beta file.
-        assert_eq!(best(vec![Ok(None), Err(())]), Ok(None));
-        assert_eq!(best(vec![Err(()), Err(())]), Err(Error::UpdateFailed));
+        assert_eq!(best(vec![Ok(None), Ok(None)]), Ok(None));
+        // A new version is offered, but without one a silent address does not mean "latest".
+        assert_eq!(best(vec![Ok(Some("0.10.0")), Err(())]), Ok(Some("0.10.0")));
+        assert_eq!(best(vec![Ok(None), Err(())]), Err(Error::CheckFailed));
+        assert_eq!(best(vec![Err(()), Err(())]), Err(Error::CheckFailed));
+    }
+
+    #[test]
+    fn installs_once_at_a_time() {
+        let pending = Pending::default();
+        let first = pending.start();
+        assert!(first.is_some() && pending.start().is_none());
+        drop(first);
+        assert!(pending.start().is_some());
+    }
+
+    #[test]
+    fn keeps_the_new_copy_when_the_old_one_cannot_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join("postilla.exe");
+        fs::write(&exe, "old").unwrap();
+        let zip = zip_of(&[("p/postilla.exe", "new")]);
+        // Only the first rename works.
+        let only_away = |from: &Path, to: &Path| {
+            if from != exe {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            fs::rename(from, to)
+        };
+        assert_eq!(portable::apply(&zip, &exe, only_away), Err(Error::UpdateBroken));
+        let copies = || {
+            fs::read_dir(folder.path())
+                .unwrap()
+                .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(portable::STAGED))
+                .count()
+        };
+        assert_eq!(copies(), 1);
+        // Another try does not touch what is left.
+        assert_eq!(portable::apply(&zip, &exe, rename), Err(Error::UpdateBroken));
+        assert_eq!(fs::read_to_string(portable::old(&exe)).unwrap(), "old");
+        // Renamed back by hand, the next start cleans up.
+        fs::rename(portable::old(&exe), &exe).unwrap();
+        portable::clean_up(&exe);
+        assert_eq!(copies(), 0);
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
+    }
+
+    #[test]
+    fn tries_the_folder_before_downloading() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(portable::check_folder(&folder.path().join("postilla.exe")), Ok(()));
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+        let nowhere = folder.path().join("missing").join("postilla.exe");
+        assert_eq!(portable::check_folder(&nowhere), Err(Error::UpdateFolder));
     }
 
     #[test]
