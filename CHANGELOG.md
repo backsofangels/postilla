@@ -1,6 +1,8 @@
 # Changelog
 
-## Non pubblicato
+## [0.10.0-beta.1] - 2026-12-28
+
+Pre-release per provare l'aggiornamento automatico. Va installata a mano.
 
 ## Aggiunto
 
