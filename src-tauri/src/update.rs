@@ -188,13 +188,11 @@ mod portable {
         let mut staged = tempfile::NamedTempFile::new_in(folder)?;
         staged.write_all(program)?;
         staged.as_file().sync_all()?;
-        let staged = staged.into_temp_path();
-        // A running program cannot be overwritten on Windows, but it can be renamed.
-        let old = old(exe);
-        let _ = std::fs::remove_file(&old);
-        rename(exe, &old)?;
-        if let Err(error) = rename(&staged, exe) {
-            rename(&old, exe)?;
+        // `keep` also removes the "temporary" mark of Windows, which would stay on the program.
+        let (file, staged) = staged.keep().map_err(|error| error.error)?;
+        drop(file);
+        if let Err(error) = swap(&staged, exe, rename) {
+            let _ = std::fs::remove_file(&staged);
             return Err(error);
         }
         for (name, bytes) in files.iter().filter(|(name, _)| *name != PROGRAM) {
@@ -205,6 +203,18 @@ mod portable {
             {
                 eprintln!("update: {name}: {error:?}");
             }
+        }
+        Ok(())
+    }
+
+    /// A running program cannot be overwritten on Windows, but it can be renamed.
+    fn swap(new: &Path, exe: &Path, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+        let old = old(exe);
+        let _ = std::fs::remove_file(&old);
+        rename(exe, &old)?;
+        if let Err(error) = rename(new, exe) {
+            rename(&old, exe)?;
+            return Err(error);
         }
         Ok(())
     }
@@ -270,6 +280,12 @@ mod tests {
         ]);
         portable::apply(&zip, &exe, rename).unwrap();
         assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            // FILE_ATTRIBUTE_TEMPORARY
+            assert_eq!(fs::metadata(&exe).unwrap().file_attributes() & 0x100, 0);
+        }
         assert_eq!(fs::read_to_string(folder.join("LICENSE")).unwrap(), "new licence");
         assert_eq!(fs::read_to_string(portable::old(&exe)).unwrap(), "old");
         let mut names: Vec<_> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
@@ -302,6 +318,9 @@ mod tests {
             fs::rename(from, to)
         };
         assert!(portable::apply(&zip, &exe, new_stays_out).is_err());
+        unchanged();
+        // Nor when the old one cannot be moved at all.
+        assert!(portable::apply(&zip, &exe, |_, _| Err(std::io::ErrorKind::PermissionDenied.into())).is_err());
         unchanged();
     }
 }
